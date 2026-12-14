@@ -19,3 +19,9 @@ x86/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Published single-file outputs
+publish/
+/BzLink.Client.exe
+/BzLink.Master.exe
+
