@@ -12,12 +12,32 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ClientListItem> _clients = new();
     private RemoteSession? _session;
     private bool _connected;
+    private bool _listCollapsed;
 
     public MainWindow()
     {
         InitializeComponent();
         ClientList.ItemsSource = _clients;
         Loaded += async (_, _) => await RefreshClientsAsync();
+    }
+
+    private void ToggleListButton_Click(object sender, RoutedEventArgs e)
+    {
+        _listCollapsed = !_listCollapsed;
+        if (_listCollapsed)
+        {
+            ListColumn.Width = new GridLength(0);
+            SpacerColumn.Width = new GridLength(0);
+            ClientListPanel.Visibility = Visibility.Collapsed;
+            ToggleListButton.Content = "Show Clients";
+        }
+        else
+        {
+            ListColumn.Width = new GridLength(260);
+            SpacerColumn.Width = new GridLength(12);
+            ClientListPanel.Visibility = Visibility.Visible;
+            ToggleListButton.Content = "Hide Clients";
+        }
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshClientsAsync();
