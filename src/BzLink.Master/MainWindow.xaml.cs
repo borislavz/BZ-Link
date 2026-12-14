@@ -1,0 +1,249 @@
+﻿using System.Collections.ObjectModel;
+using System.Net;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using BzLink.Protocol;
+
+namespace BzLink.Master;
+
+public partial class MainWindow : Window
+{
+    private readonly ObservableCollection<ClientListItem> _clients = new();
+    private RemoteSession? _session;
+    private bool _connected;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        ClientList.ItemsSource = _clients;
+        Loaded += async (_, _) => await RefreshClientsAsync();
+    }
+
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshClientsAsync();
+
+    private async Task RefreshClientsAsync()
+    {
+        StatusText.Text = "Scanning LAN…";
+        RefreshButton.IsEnabled = false;
+        try
+        {
+            var found = await Discovery.DiscoverAsync(TimeSpan.FromSeconds(2));
+            _clients.Clear();
+            foreach (var c in found.OrderBy(x => x.MachineName, StringComparer.OrdinalIgnoreCase))
+                _clients.Add(new ClientListItem(c));
+
+            StatusText.Text = _clients.Count == 0
+                ? "No clients found. Is BzLink.Client running? You can still Connect by IP."
+                : $"Found {_clients.Count} client(s). Double-click or select and Connect.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Discovery failed: {ex.Message}";
+        }
+        finally
+        {
+            RefreshButton.IsEnabled = true;
+        }
+    }
+
+    private async void ConnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClientList.SelectedItem is ClientListItem item)
+        {
+            HostBox.Text = item.Client.Address.ToString();
+            PortBox.Text = item.Client.SessionPort.ToString();
+        }
+
+        await ConnectAsync(HostBox.Text.Trim(), PortBox.Text.Trim());
+    }
+
+    private async void ClientList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ClientList.SelectedItem is not ClientListItem item)
+            return;
+        HostBox.Text = item.Client.Address.ToString();
+        PortBox.Text = item.Client.SessionPort.ToString();
+        await ConnectAsync(item.Client.Address.ToString(), item.Client.SessionPort.ToString());
+    }
+
+    private async Task ConnectAsync(string host, string portText)
+    {
+        if (!int.TryParse(portText, out var port))
+        {
+            StatusText.Text = "Invalid port.";
+            return;
+        }
+
+        SetConnectedUi(connecting: true);
+        try
+        {
+            await DisposeSessionAsync();
+            _session = new RemoteSession();
+            _session.FrameReceived += OnFrame;
+            _session.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
+            _session.Disconnected += () => Dispatcher.Invoke(() =>
+            {
+                _connected = false;
+                SetConnectedUi(connecting: false);
+                RemoteImage.Source = null;
+            });
+
+            await _session.ConnectAsync(host, port);
+            _connected = true;
+            SetConnectedUi(connecting: false);
+            RemoteImage.Focus();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Connect failed: {ex.Message}";
+            await DisposeSessionAsync();
+            _connected = false;
+            SetConnectedUi(connecting: false);
+        }
+    }
+
+    private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        await DisposeSessionAsync();
+        _connected = false;
+        SetConnectedUi(connecting: false);
+        RemoteImage.Source = null;
+        StatusText.Text = "Disconnected.";
+    }
+
+    private void OnFrame(BitmapImage image)
+    {
+        Dispatcher.Invoke(() => RemoteImage.Source = image);
+    }
+
+    private void SetConnectedUi(bool connecting)
+    {
+        ConnectButton.IsEnabled = !_connected && !connecting;
+        DisconnectButton.IsEnabled = _connected || connecting;
+        RefreshButton.IsEnabled = !_connected && !connecting;
+    }
+
+    private async Task DisposeSessionAsync()
+    {
+        if (_session is null) return;
+        var s = _session;
+        _session = null;
+        await s.DisposeAsync();
+    }
+
+    private bool TryMapPointer(MouseEventArgs e, out int x, out int y)
+    {
+        x = 0;
+        y = 0;
+        if (_session is null || !_connected || RemoteImage.Source is null)
+            return false;
+
+        var pos = e.GetPosition(RemoteImage);
+        var srcW = RemoteImage.Source.Width;
+        var srcH = RemoteImage.Source.Height;
+        if (srcW <= 0 || srcH <= 0)
+            return false;
+
+        var viewW = RemoteImage.ActualWidth;
+        var viewH = RemoteImage.ActualHeight;
+        if (viewW <= 0 || viewH <= 0)
+            return false;
+
+        var scale = Math.Min(viewW / srcW, viewH / srcH);
+        var drawW = srcW * scale;
+        var drawH = srcH * scale;
+        var offsetX = (viewW - drawW) / 2;
+        var offsetY = (viewH - drawH) / 2;
+
+        var localX = (pos.X - offsetX) / scale;
+        var localY = (pos.Y - offsetY) / scale;
+        if (localX < 0 || localY < 0 || localX > srcW || localY > srcH)
+            return false;
+
+        x = (int)(localX / srcW * _session.ScreenWidth);
+        y = (int)(localY / srcH * _session.ScreenHeight);
+        x = Math.Clamp(x, 0, Math.Max(0, _session.ScreenWidth - 1));
+        y = Math.Clamp(y, 0, Math.Max(0, _session.ScreenHeight - 1));
+        return true;
+    }
+
+    private async void RemoteImage_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!TryMapPointer(e, out var x, out var y) || _session is null) return;
+        try { await _session.SendMouseMoveAsync(x, y); }
+        catch { /* ignore transient send errors */ }
+    }
+
+    private async void RemoteImage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        RemoteImage.CaptureMouse();
+        RemoteImage.Focus();
+        if (!TryMapPointer(e, out var x, out var y) || _session is null) return;
+        try { await _session.SendMouseButtonAsync(x, y, MouseButtonKind.Left, true); }
+        catch { /* ignore */ }
+    }
+
+    private async void RemoteImage_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        RemoteImage.ReleaseMouseCapture();
+        if (!TryMapPointer(e, out var x, out var y) || _session is null) return;
+        try { await _session.SendMouseButtonAsync(x, y, MouseButtonKind.Left, false); }
+        catch { /* ignore */ }
+    }
+
+    private async void RemoteImage_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!TryMapPointer(e, out var x, out var y) || _session is null) return;
+        try { await _session.SendMouseButtonAsync(x, y, MouseButtonKind.Right, true); }
+        catch { /* ignore */ }
+    }
+
+    private async void RemoteImage_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!TryMapPointer(e, out var x, out var y) || _session is null) return;
+        try { await _session.SendMouseButtonAsync(x, y, MouseButtonKind.Right, false); }
+        catch { /* ignore */ }
+    }
+
+    private async void RemoteImage_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!TryMapPointer(e, out var x, out var y) || _session is null) return;
+        try { await _session.SendMouseWheelAsync(x, y, e.Delta); }
+        catch { /* ignore */ }
+    }
+
+    private async void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_connected || _session is null) return;
+        e.Handled = true;
+        var vk = (ushort)KeyInterop.VirtualKeyFromKey(e.Key == Key.System ? e.SystemKey : e.Key);
+        try { await _session.SendKeyAsync(vk, true); }
+        catch { /* ignore */ }
+    }
+
+    private async void Window_KeyUp(object sender, KeyEventArgs e)
+    {
+        if (!_connected || _session is null) return;
+        e.Handled = true;
+        var vk = (ushort)KeyInterop.VirtualKeyFromKey(e.Key == Key.System ? e.SystemKey : e.Key);
+        try { await _session.SendKeyAsync(vk, false); }
+        catch { /* ignore */ }
+    }
+
+    protected override async void OnClosed(EventArgs e)
+    {
+        await DisposeSessionAsync();
+        base.OnClosed(e);
+    }
+
+    private sealed class ClientListItem
+    {
+        public ClientListItem(DiscoveredClient client) => Client = client;
+        public DiscoveredClient Client { get; }
+        public string Display =>
+            Client.Address.Equals(IPAddress.Loopback)
+                ? $"{Client.MachineName} (localhost:{Client.SessionPort})"
+                : $"{Client.MachineName} ({Client.Address}:{Client.SessionPort})";
+    }
+}
