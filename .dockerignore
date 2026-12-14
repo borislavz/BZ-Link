@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+.publish/
+publish/
+**/.vs/
+**/BzLink.Client.exe
+**/BzLink.Master.exe
+**/*.md
+.git/

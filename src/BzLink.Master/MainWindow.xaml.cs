@@ -10,6 +10,8 @@ namespace BzLink.Master;
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<ClientListItem> _clients = new();
+    private readonly string _brokerUrl =
+        Environment.GetEnvironmentVariable("BZLINK_BROKER") ?? BrokerDefaults.DefaultBrokerWsUrl;
     private RemoteSession? _session;
     private bool _connected;
     private bool _listCollapsed;
@@ -19,6 +21,37 @@ public partial class MainWindow : Window
         InitializeComponent();
         ClientList.ItemsSource = _clients;
         Loaded += async (_, _) => await RefreshClientsAsync();
+    }
+
+    private async void PairButton_Click(object sender, RoutedEventArgs e)
+    {
+        var code = CodeBox.Text.Trim();
+        SetConnectedUi(connecting: true);
+        try
+        {
+            await DisposeSessionAsync();
+            _session = new RemoteSession();
+            _session.FrameReceived += OnFrame;
+            _session.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
+            _session.Disconnected += () => Dispatcher.Invoke(() =>
+            {
+                _connected = false;
+                SetConnectedUi(connecting: false);
+                RemoteImage.Source = null;
+            });
+
+            await _session.ConnectWithCodeAsync(_brokerUrl, code);
+            _connected = true;
+            SetConnectedUi(connecting: false);
+            RemoteImage.Focus();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Pairing failed: {ex.Message}";
+            await DisposeSessionAsync();
+            _connected = false;
+            SetConnectedUi(connecting: false);
+        }
     }
 
     private void ToggleListButton_Click(object sender, RoutedEventArgs e)
@@ -140,9 +173,12 @@ public partial class MainWindow : Window
 
     private void SetConnectedUi(bool connecting)
     {
-        ConnectButton.IsEnabled = !_connected && !connecting;
+        var idle = !_connected && !connecting;
+        ConnectButton.IsEnabled = idle;
+        PairButton.IsEnabled = idle;
+        CodeBox.IsEnabled = idle;
         DisconnectButton.IsEnabled = _connected || connecting;
-        RefreshButton.IsEnabled = !_connected && !connecting;
+        RefreshButton.IsEnabled = idle;
     }
 
     private async Task DisposeSessionAsync()

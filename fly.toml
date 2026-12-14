@@ -1,0 +1,25 @@
+# BZ Link pairing broker on Fly.io
+# Deploy (after fly auth login):
+#   fly apps create bz-link
+#   fly deploy
+#
+# Public WebSocket URL: wss://bz-link.fly.dev/ws
+
+app = "bz-link"
+primary_region = "iad"
+
+[build]
+  dockerfile = "src/BzLink.Broker/Dockerfile"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+[[vm]]
+  memory = "256mb"
+  cpu_kind = "shared"
+  cpus = 1

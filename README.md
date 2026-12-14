@@ -1,51 +1,50 @@
 # BZ Link
 
-Simplified TeamViewer-style remote desktop for **Windows** (LAN / direct TCP). No relay server or cloud account in v1.
+Simplified TeamViewer-style remote desktop for **Windows**.
 
 | App | Role |
 |---|---|
-| **BzLink.Client** | Headless process on the remote PC. Advertises `Environment.MachineName`, streams the screen, accepts mouse/keyboard when a Master is connected. |
-| **BzLink.Master** | WPF UI. Discovers Clients on the LAN, connects, shows the remote screen, sends input, disconnects. |
+| **BzLink.Client** | Session UI on the remote PC. Shows a **6-digit pairing code**, streams screen, accepts mouse/keyboard. Also listens on LAN. |
+| **BzLink.Master** | Controller UI. Enter code to connect over the internet (broker relay), or use LAN discovery / direct IP. |
+| **BzLink.Broker** | Minimal Fly.io WebSocket relay for pairing + media when NAT blocks direct LAN. |
 
-Requires **.NET 8 SDK** to build. Published single-file exes are self-contained (no runtime install needed on targets).
+## Pairing over the internet (recommended)
+
+1. Deploy the broker (see below) so `wss://bz-link.fly.dev/ws` is live — or point both apps at your broker with `--broker` / `BZLINK_BROKER`.
+2. On the **remote PC**, run `BzLink.Client.exe`. Accept UAC if prompted for firewall. Note the **6-digit code**.
+3. Tell the Master user the code.
+4. On the **controller PC**, run `BzLink.Master.exe`, type the code, click **Connect code**.
+5. Screen + mouse/keyboard run through the broker WebSocket relay (works across NATs; no Tailscale required).
+
+Override broker URL:
+
+```powershell
+$env:BZLINK_BROKER = "wss://your-app.fly.dev/ws"
+# or
+.\BzLink.Client.exe --broker wss://your-app.fly.dev/ws
+```
+
+Default in builds: `wss://bz-link.fly.dev/ws`.
+
+## LAN fallback
+
+- Client still advertises via UDP **19501** and accepts TCP **19500**.
+- Master: **Refresh LAN** or **Connect LAN** with host/IP + port.
+- Broadcast discovery does not cross routers; use pairing for internet.
 
 ## Solution layout
 
 ```
 BzLink.sln
+fly.toml
 src/
-  BzLink.Protocol/   Shared framing, discovery, message types
-  BzLink.Client/     Headless remote agent
-  BzLink.Master/     WPF controller UI
-publish/             Self-contained single-file outputs (gitignored)
+  BzLink.Protocol/
+  BzLink.Client/     WPF session UI + LAN agent
+  BzLink.Master/     WPF controller
+  BzLink.Broker/     ASP.NET Core WebSocket broker
 ```
 
-## How discovery works
-
-Discovery is **UDP broadcast**, not multicast.
-
-1. Client listens on UDP **19501** (`0.0.0.0`) and TCP session **19500** (`0.0.0.0`).
-2. Master sends `BZLINK_DISCOVER` to:
-   - limited broadcast `255.255.255.255`
-   - each local NIC’s **directed subnet broadcast** (e.g. `10.5.207.255`)
-   - `127.0.0.1` (loopback demos)
-3. Each Client replies with `BZLINK_CLIENT|<MachineName>|<SessionPort>|1`.
-4. Master lists replies by Windows PC name + the IP that answered.
-5. Session traffic is TCP **19500**.
-
-**Limits:** Broadcasts do **not** cross routers/VLANs. Master and Client must be on the same L2/L3 subnet (or use VPN **unicast** Connect by IP — Tailscale has no broadcast). Guest Wi‑Fi / AP isolation also blocks discovery.
-
-### If Master shows no Clients
-
-Client **auto-ensures** inbound firewall rules (TCP 19500, UDP 19501) on normal start. If rules are missing and the process is not elevated, Windows may show **one UAC prompt** — accept it. You do **not** need `--install-firewall` for normal use (that flag remains as an optional manual alias).
-
-Then on **Master**, either **Refresh LAN** again, or skip discovery:
-
-1. On Client console, note a printed address (e.g. `10.5.196.255:19500` or Tailscale `100.x.x.x:19500`).
-2. In Master, set **Host** = that IP, **Port** = `19500`, click **Connect**.
-
-
-## Build / publish
+## Build / publish apps
 
 ```powershell
 cd C:\develop\BZ-Link
@@ -57,58 +56,55 @@ Copy-Item publish\Client\BzLink.Client.exe . -Force
 Copy-Item publish\Master\BzLink.Master.exe . -Force
 ```
 
-Ready-to-copy single files:
-
-- `C:\develop\BZ-Link\BzLink.Client.exe`
-- `C:\develop\BZ-Link\BzLink.Master.exe`
-
-## Run
-
-**Client (remote PC):**
+## Broker — local run
 
 ```powershell
-C:\develop\BZ-Link\BzLink.Client.exe
+dotnet run --project src\BzLink.Broker --launch-profile http
+# WebSocket: ws://127.0.0.1:5080/ws
+# Health:    http://127.0.0.1:5080/health
 ```
 
-**Master (controller PC):**
+Then:
 
 ```powershell
-C:\develop\BZ-Link\BzLink.Master.exe
+$env:BZLINK_BROKER = "ws://127.0.0.1:5080/ws"
+.\BzLink.Client.exe
+.\BzLink.Master.exe
 ```
 
-Refresh LAN, or Connect by IP:port as above.
+## Broker — Fly.io deploy
 
-## Client Windows autostart
+`fly` CLI was installed under `%LOCALAPPDATA%\fly\flyctl.exe` on the build machine, but **login is required** before deploy.
 
 ```powershell
-.\BzLink.Client.exe --install-autostart
-.\BzLink.Client.exe --uninstall-autostart
+# Install docs: https://fly.io/docs/hands-on/install-flyctl/
+fly auth login
+fly apps create bz-link          # once; or change app name in fly.toml
+fly deploy                       # from repo root (uses src/BzLink.Broker/Dockerfile)
+fly status
+curl https://bz-link.fly.dev/health
 ```
 
-HKCU `Run` value `BzLinkClient` → absolute path of that exe.
+After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If you choose another app name, set `BZLINK_BROKER=wss://<app>.fly.dev/ws` on both PCs.
 
-## Firewall / privileges
+### How the broker works
 
-- Inbound **TCP 19500** (session) and **UDP 19501** (discovery) are ensured automatically when Client starts (idempotent). Accept the UAC prompt if shown once.
-- Optional: `BzLink.Client.exe --install-firewall` or `scripts\open-firewall.ps1`.
-- **Input injection** (`SendInput`) may not control UAC-elevated windows (UIPI).
-- Screen capture is GDI `BitBlt`; some DRM/fullscreen content may not capture.
+1. Client opens WebSocket `/ws`, sends `{"role":"client","machineName":"…"}`.
+2. Broker replies with `{"type":"code","code":"123456"}` (valid ~15 minutes until paired).
+3. Master opens `/ws`, sends `{"role":"master","code":"123456"}`.
+4. Broker pairs both sides and **relays binary session frames** (screen JPEG + input) end-to-end.
+5. Existing framed protocol (Hello / Frame / Mouse / Key / Disconnect) runs unchanged over the relay.
 
-## Protocol (v1 sketch)
+## Client autostart / firewall
 
-TCP frames: `[int32 LE length][byte type][payload]`
+- Firewall inbound TCP 19500 + UDP 19501 is **auto-ensured** on Client start (UAC once if needed).
+- `--install-autostart` / `--uninstall-autostart` for HKCU Run (optional; pairing is session-oriented).
 
-| Type | Name | Direction |
-|---:|---|---|
-| 1 | Hello | Client → Master |
-| 2 | HelloAck | Master → Client |
-| 3 | Frame | Client → Master (JPEG) |
-| 10–12 | Mouse* | Master → Client |
-| 20 | KeyEvent | Master → Client |
-| 90 | Disconnect | either |
+## Privileges notes
 
-One Master session at a time per Client.
+- `SendInput` may not control UAC-elevated windows on the Client PC.
+- Screen capture is GDI `BitBlt`.
 
-## Out of scope for v1
+## Out of scope
 
-Relay/cloud, authentication, encryption, clipboard, file transfer, multi-monitor picker UI, tray icon, unattended access PIN.
+Auth beyond the short-lived code, E2E encryption, TURN/ICE direct peer, clipboard, file transfer.

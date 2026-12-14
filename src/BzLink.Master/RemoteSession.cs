@@ -1,5 +1,7 @@
 using System.IO;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
 using System.Windows.Media.Imaging;
 using BzLink.Protocol;
 
@@ -7,15 +9,23 @@ namespace BzLink.Master;
 
 internal sealed class RemoteSession : IAsyncDisposable
 {
+    private enum Mode { None, Tcp, WebSocket }
+
+    private Mode _mode;
     private TcpClient? _tcp;
     private NetworkStream? _stream;
+    private ClientWebSocket? _ws;
+    private WebSocketChannel? _wsChannel;
     private CancellationTokenSource? _cts;
     private Task? _receiveLoop;
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     public string MachineName { get; private set; } = "";
     public int ScreenWidth { get; private set; }
     public int ScreenHeight { get; private set; }
-    public bool IsConnected => _tcp?.Connected == true;
+    public bool IsConnected =>
+        _mode == Mode.Tcp ? _tcp?.Connected == true
+        : _mode == Mode.WebSocket && _ws?.State == WebSocketState.Open;
 
     public event Action<BitmapImage>? FrameReceived;
     public event Action<string>? StatusChanged;
@@ -24,7 +34,6 @@ internal sealed class RemoteSession : IAsyncDisposable
     public async Task ConnectAsync(string host, int port, CancellationToken ct = default)
     {
         await DisconnectAsync().ConfigureAwait(false);
-
         _cts = new CancellationTokenSource();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
 
@@ -33,8 +42,71 @@ internal sealed class RemoteSession : IAsyncDisposable
         await _tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
         _tcp.NoDelay = true;
         _stream = _tcp.GetStream();
+        _mode = Mode.Tcp;
 
-        var helloMsg = await FramedMessage.ReadAsync(_stream, linked.Token).ConfigureAwait(false);
+        await CompleteHandshakeAsync(
+            () => FramedMessage.ReadAsync(_stream, linked.Token),
+            (type, payload) => FramedMessage.WriteAsync(_stream, type, payload, linked.Token),
+            linked.Token).ConfigureAwait(false);
+
+        _receiveLoop = ReceiveLoopTcpAsync(_cts.Token);
+    }
+
+    public async Task ConnectWithCodeAsync(string brokerWsUrl, string code, CancellationToken ct = default)
+    {
+        await DisconnectAsync().ConfigureAwait(false);
+        _cts = new CancellationTokenSource();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
+
+        code = code.Trim();
+        if (code.Length != 6 || !code.All(char.IsDigit))
+            throw new InvalidOperationException("Enter a 6-digit pairing code.");
+
+        StatusChanged?.Invoke($"Connecting to broker…");
+        _ws = new ClientWebSocket();
+        await _ws.ConnectAsync(new Uri(brokerWsUrl), linked.Token).ConfigureAwait(false);
+
+        var hello = BrokerJson.Serialize(new BrokerHello { Role = "master", Code = code });
+        await _ws.SendAsync(Encoding.UTF8.GetBytes(hello), WebSocketMessageType.Text, true, linked.Token)
+            .ConfigureAwait(false);
+
+        // Wait for paired (or error) text event.
+        while (true)
+        {
+            var (msgType, data) = await ReceiveWsRawAsync(_ws, linked.Token).ConfigureAwait(false);
+            if (msgType == WebSocketMessageType.Close)
+                throw new InvalidOperationException("Broker closed before pairing.");
+            if (msgType != WebSocketMessageType.Text)
+                continue;
+
+            var ev = BrokerJson.Deserialize<BrokerEvent>(Encoding.UTF8.GetString(data))
+                ?? throw new InvalidOperationException("Bad broker event.");
+            if (ev.Type == "error")
+                throw new InvalidOperationException(ev.Message ?? "Pairing failed.");
+            if (ev.Type == "paired")
+            {
+                StatusChanged?.Invoke($"Paired with {ev.MachineName ?? "Client"} via broker.");
+                break;
+            }
+        }
+
+        _wsChannel = new WebSocketChannel(_ws);
+        _mode = Mode.WebSocket;
+
+        await CompleteHandshakeAsync(
+            () => _wsChannel.ReadAsync(linked.Token),
+            (type, payload) => _wsChannel.WriteAsync(type, payload, linked.Token),
+            linked.Token).ConfigureAwait(false);
+
+        _receiveLoop = ReceiveLoopWsAsync(_cts.Token);
+    }
+
+    private async Task CompleteHandshakeAsync(
+        Func<Task<(MessageType Type, byte[] Payload)?>> read,
+        Func<MessageType, ReadOnlyMemory<byte>, Task> write,
+        CancellationToken ct)
+    {
+        var helloMsg = await read().ConfigureAwait(false);
         if (helloMsg is null || helloMsg.Value.Type != MessageType.Hello)
             throw new InvalidOperationException("Client did not send Hello.");
 
@@ -44,44 +116,25 @@ internal sealed class RemoteSession : IAsyncDisposable
         ScreenHeight = hello.ScreenHeight;
 
         var ack = new HelloAckMessage(true, "ok");
-        await FramedMessage.WriteAsync(_stream, MessageType.HelloAck, ack.Encode(), linked.Token).ConfigureAwait(false);
-
+        await write(MessageType.HelloAck, ack.Encode()).ConfigureAwait(false);
         StatusChanged?.Invoke($"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight})");
-        _receiveLoop = ReceiveLoopAsync(_cts.Token);
+        _ = ct;
     }
 
-    private async Task ReceiveLoopAsync(CancellationToken ct)
+    private async Task ReceiveLoopTcpAsync(CancellationToken ct)
     {
         try
         {
             while (!ct.IsCancellationRequested && _stream is not null)
             {
                 var msg = await FramedMessage.ReadAsync(_stream, ct).ConfigureAwait(false);
-                if (msg is null)
-                    break;
-
-                if (msg.Value.Type == MessageType.Frame)
-                {
-                    var frame = FrameMessage.Decode(msg.Value.Payload);
-                    var bitmap = DecodeJpeg(frame.JpegBytes);
-                    FrameReceived?.Invoke(bitmap);
-                }
-                else if (msg.Value.Type == MessageType.Disconnect)
-                {
-                    break;
-                }
+                if (msg is null) break;
+                if (!HandleIncoming(msg.Value)) break;
             }
         }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (IOException)
-        {
-        }
-        catch (Exception ex)
-        {
-            StatusChanged?.Invoke($"Session error: {ex.Message}");
-        }
+        catch (OperationCanceledException) { }
+        catch (IOException) { }
+        catch (Exception ex) { StatusChanged?.Invoke($"Session error: {ex.Message}"); }
         finally
         {
             StatusChanged?.Invoke("Disconnected");
@@ -90,48 +143,76 @@ internal sealed class RemoteSession : IAsyncDisposable
         }
     }
 
-    public async Task SendMouseMoveAsync(int x, int y)
+    private async Task ReceiveLoopWsAsync(CancellationToken ct)
     {
-        if (_stream is null) return;
-        var payload = new MouseMoveMessage(x, y).Encode();
-        await FramedMessage.WriteAsync(_stream, MessageType.MouseMove, payload).ConfigureAwait(false);
+        try
+        {
+            while (!ct.IsCancellationRequested && _wsChannel is not null)
+            {
+                var msg = await _wsChannel.ReadAsync(ct).ConfigureAwait(false);
+                if (msg is null) break;
+                if (!HandleIncoming(msg.Value)) break;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        catch (Exception ex) { StatusChanged?.Invoke($"Session error: {ex.Message}"); }
+        finally
+        {
+            StatusChanged?.Invoke("Disconnected");
+            Disconnected?.Invoke();
+            await CleanupSocketAsync().ConfigureAwait(false);
+        }
     }
 
-    public async Task SendMouseButtonAsync(int x, int y, MouseButtonKind button, bool isDown)
+    private bool HandleIncoming((MessageType Type, byte[] Payload) msg)
     {
-        if (_stream is null) return;
-        var payload = new MouseButtonMessage(x, y, button, isDown).Encode();
-        await FramedMessage.WriteAsync(_stream, MessageType.MouseButton, payload).ConfigureAwait(false);
+        if (msg.Type == MessageType.Frame)
+        {
+            var frame = FrameMessage.Decode(msg.Payload);
+            FrameReceived?.Invoke(DecodeJpeg(frame.JpegBytes));
+            return true;
+        }
+
+        return msg.Type != MessageType.Disconnect;
     }
 
-    public async Task SendMouseWheelAsync(int x, int y, int delta)
-    {
-        if (_stream is null) return;
-        var payload = new MouseWheelMessage(x, y, delta).Encode();
-        await FramedMessage.WriteAsync(_stream, MessageType.MouseWheel, payload).ConfigureAwait(false);
-    }
+    public Task SendMouseMoveAsync(int x, int y) =>
+        SendAsync(MessageType.MouseMove, new MouseMoveMessage(x, y).Encode());
 
-    public async Task SendKeyAsync(ushort virtualKey, bool isDown)
+    public Task SendMouseButtonAsync(int x, int y, MouseButtonKind button, bool isDown) =>
+        SendAsync(MessageType.MouseButton, new MouseButtonMessage(x, y, button, isDown).Encode());
+
+    public Task SendMouseWheelAsync(int x, int y, int delta) =>
+        SendAsync(MessageType.MouseWheel, new MouseWheelMessage(x, y, delta).Encode());
+
+    public Task SendKeyAsync(ushort virtualKey, bool isDown) =>
+        SendAsync(MessageType.KeyEvent, new KeyEventMessage(virtualKey, isDown).Encode());
+
+    private async Task SendAsync(MessageType type, byte[] payload)
     {
-        if (_stream is null) return;
-        var payload = new KeyEventMessage(virtualKey, isDown).Encode();
-        await FramedMessage.WriteAsync(_stream, MessageType.KeyEvent, payload).ConfigureAwait(false);
+        await _sendLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_mode == Mode.Tcp && _stream is not null)
+                await FramedMessage.WriteAsync(_stream, type, payload).ConfigureAwait(false);
+            else if (_mode == Mode.WebSocket && _wsChannel is not null)
+                await _wsChannel.WriteAsync(type, payload).ConfigureAwait(false);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
     }
 
     public async Task DisconnectAsync()
     {
         try
         {
-            if (_stream is not null && _tcp?.Connected == true)
-            {
-                await FramedMessage.WriteAsync(_stream, MessageType.Disconnect, ReadOnlyMemory<byte>.Empty)
-                    .ConfigureAwait(false);
-            }
+            if (IsConnected)
+                await SendAsync(MessageType.Disconnect, Array.Empty<byte>()).ConfigureAwait(false);
         }
-        catch
-        {
-            // Best-effort disconnect notice.
-        }
+        catch { /* best effort */ }
 
         _cts?.Cancel();
         if (_receiveLoop is not null)
@@ -147,12 +228,45 @@ internal sealed class RemoteSession : IAsyncDisposable
     {
         try { _stream?.Dispose(); } catch { /* ignore */ }
         try { _tcp?.Dispose(); } catch { /* ignore */ }
+        try
+        {
+            if (_ws is not null)
+            {
+                if (_ws.State == WebSocketState.Open)
+                    await _ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+                _ws.Dispose();
+            }
+        }
+        catch { /* ignore */ }
+
         _stream = null;
         _tcp = null;
+        _ws = null;
+        _wsChannel = null;
+        _mode = Mode.None;
         _cts?.Dispose();
         _cts = null;
         _receiveLoop = null;
-        await Task.CompletedTask;
+    }
+
+    private static async Task<(WebSocketMessageType Type, byte[] Data)> ReceiveWsRawAsync(
+        ClientWebSocket ws, CancellationToken ct)
+    {
+        var buffer = new byte[64 * 1024];
+        using var ms = new MemoryStream();
+        WebSocketMessageType? type = null;
+        while (true)
+        {
+            var result = await ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+            type ??= result.MessageType;
+            if (result.MessageType == WebSocketMessageType.Close)
+                return (WebSocketMessageType.Close, Array.Empty<byte>());
+            ms.Write(buffer, 0, result.Count);
+            if (result.EndOfMessage)
+                break;
+        }
+
+        return (type ?? WebSocketMessageType.Binary, ms.ToArray());
     }
 
     private static BitmapImage DecodeJpeg(byte[] jpeg)
