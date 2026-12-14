@@ -7,7 +7,7 @@ Simplified TeamViewer-style remote desktop for **Windows** (LAN / direct TCP). N
 | **BzLink.Client** | Headless process on the remote PC. Advertises `Environment.MachineName`, streams the screen, accepts mouse/keyboard when a Master is connected. |
 | **BzLink.Master** | WPF UI. Discovers Clients on the LAN, connects, shows the remote screen, sends input, disconnects. |
 
-Requires **.NET 8 SDK** (Windows Desktop workload).
+Requires **.NET 8 SDK** to build. Published single-file exes are self-contained (no runtime install needed on targets).
 
 ## Solution layout
 
@@ -17,64 +17,86 @@ src/
   BzLink.Protocol/   Shared framing, discovery, message types
   BzLink.Client/     Headless remote agent
   BzLink.Master/     WPF controller UI
+publish/             Self-contained single-file outputs (gitignored)
 ```
 
 ## How discovery works
 
-1. Client listens for UDP packets on port **19501**.
-2. Master broadcasts `BZLINK_DISCOVER` to the LAN broadcast address (and localhost).
-3. Each Client replies with:
-   `BZLINK_CLIENT|<MachineName>|<SessionPort>|1`
-4. Master lists replies by **Windows PC name** (`Environment.MachineName`) and IP.
-5. Session traffic uses TCP on port **19500** (override with Client `--port`).
+Discovery is **UDP broadcast**, not multicast.
 
-You can skip discovery and connect Master directly to a host/IP + port (useful for loopback demos and firewall-restricted networks).
+1. Client listens on UDP **19501** (`0.0.0.0`) and TCP session **19500** (`0.0.0.0`).
+2. Master sends `BZLINK_DISCOVER` to:
+   - limited broadcast `255.255.255.255`
+   - each local NIC’s **directed subnet broadcast** (e.g. `10.5.207.255`)
+   - `127.0.0.1` (loopback demos)
+3. Each Client replies with `BZLINK_CLIENT|<MachineName>|<SessionPort>|1`.
+4. Master lists replies by Windows PC name + the IP that answered.
+5. Session traffic is TCP **19500**.
 
-## Build
+**Limits:** Broadcasts do **not** cross routers/VLANs. Master and Client must be on the same L2/L3 subnet (or use VPN **unicast** Connect by IP — Tailscale has no broadcast). Guest Wi‑Fi / AP isolation also blocks discovery.
+
+### If Master shows no Clients
+
+On the **Client PC** (Administrator):
+
+```powershell
+C:\develop\BZ-Link\BzLink.Client.exe --install-firewall
+# or: scripts\open-firewall.ps1
+```
+
+Then on **Master**, either **Refresh LAN** again, or skip discovery:
+
+1. On Client console, note a printed address (e.g. `10.5.196.255:19500` or Tailscale `100.x.x.x:19500`).
+2. In Master, set **Host** = that IP, **Port** = `19500`, click **Connect**.
+
+## Build / publish
 
 ```powershell
 cd C:\develop\BZ-Link
 dotnet build BzLink.sln -c Release
+
+dotnet publish src\BzLink.Client -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish\Client
+dotnet publish src\BzLink.Master -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish\Master
+Copy-Item publish\Client\BzLink.Client.exe . -Force
+Copy-Item publish\Master\BzLink.Master.exe . -Force
 ```
 
-Built executables (Release):
+Ready-to-copy single files:
 
-- Client: `src\BzLink.Client\bin\Release\net8.0-windows\BzLink.Client.exe`
-- Master: `src\BzLink.Master\bin\Release\net8.0-windows\BzLink.Master.exe`
+- `C:\develop\BZ-Link\BzLink.Client.exe`
+- `C:\develop\BZ-Link\BzLink.Master.exe`
 
-## Run (loopback demo)
+## Run
 
-**1. Start Client** (remote PC / same PC for local test):
+**Client (remote PC):**
 
 ```powershell
-dotnet run --project src\BzLink.Client -c Release
+C:\develop\BZ-Link\BzLink.Client.exe
 ```
 
-**2. Start Master**:
+**Master (controller PC):**
 
 ```powershell
-dotnet run --project src\BzLink.Master -c Release
+C:\develop\BZ-Link\BzLink.Master.exe
 ```
 
-In Master: click **Refresh LAN** (should show this PC’s name) or leave host `127.0.0.1` / port `19500` and click **Connect**. Remote desktop appears; mouse/keyboard over the image are forwarded. **Disconnect** ends the session; Client keeps listening for another Master.
+Refresh LAN, or Connect by IP:port as above.
 
 ## Client Windows autostart
 
-Uses the current-user Run key (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\BzLinkClient`).
-
 ```powershell
-# After building Release once:
-.\src\BzLink.Client\bin\Release\net8.0-windows\BzLink.Client.exe --install-autostart
-.\src\BzLink.Client\bin\Release\net8.0-windows\BzLink.Client.exe --uninstall-autostart
+.\BzLink.Client.exe --install-autostart
+.\BzLink.Client.exe --uninstall-autostart
 ```
 
-The stored command is the absolute path of the executable you ran with `--install-autostart`. Re-install after moving the binary.
+HKCU `Run` value `BzLinkClient` → absolute path of that exe.
 
-## Firewall / privileges notes
+## Firewall / privileges
 
-- **Windows Firewall** may prompt (or silently block) inbound TCP **19500** and UDP **19501**. Allow **BzLink.Client** on private networks for LAN discovery and remote Masters.
-- **Input injection** uses `SendInput` / `SetCursorPos`. It works for normal desktop apps. UAC-elevated / secure-desktop windows may ignore injected input (UIPI). Run Client elevated only if you need to control elevated apps.
-- Screen capture uses GDI `BitBlt` of the virtual screen. Protected content (some DRM/fullscreen games) may not capture.
+- Inbound **TCP 19500** (session) and **UDP 19501** (discovery) must be allowed on the Client PC for remote Masters.
+- `BzLink.Client.exe --install-firewall` (elevated) or `scripts\open-firewall.ps1`.
+- **Input injection** (`SendInput`) may not control UAC-elevated windows (UIPI).
+- Screen capture is GDI `BitBlt`; some DRM/fullscreen content may not capture.
 
 ## Protocol (v1 sketch)
 
@@ -82,14 +104,14 @@ TCP frames: `[int32 LE length][byte type][payload]`
 
 | Type | Name | Direction |
 |---:|---|---|
-| 1 | Hello | Client → Master (machine name, screen size) |
+| 1 | Hello | Client → Master |
 | 2 | HelloAck | Master → Client |
 | 3 | Frame | Client → Master (JPEG) |
 | 10–12 | Mouse* | Master → Client |
 | 20 | KeyEvent | Master → Client |
 | 90 | Disconnect | either |
 
-One Master session at a time per Client; additional connects are rejected until disconnect.
+One Master session at a time per Client.
 
 ## Out of scope for v1
 

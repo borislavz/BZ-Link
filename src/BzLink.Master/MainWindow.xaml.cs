@@ -34,8 +34,9 @@ public partial class MainWindow : Window
                 _clients.Add(new ClientListItem(c));
 
             StatusText.Text = _clients.Count == 0
-                ? "No clients found. Is BzLink.Client running? You can still Connect by IP."
+                ? "No clients found (UDP broadcast). Same LAN + Client firewall? Or type Client IP in Host (port 19500) and Connect."
                 : $"Found {_clients.Count} client(s). Double-click or select and Connect.";
+
         }
         catch (Exception ex)
         {
