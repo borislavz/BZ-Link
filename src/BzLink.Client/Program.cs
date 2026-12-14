@@ -16,8 +16,22 @@ if (args.Contains("--uninstall-autostart", StringComparer.OrdinalIgnoreCase))
     return 0;
 }
 
+if (args.Contains("--ensure-firewall-elevated", StringComparer.OrdinalIgnoreCase))
+{
+    // Elevated child spawned by EnsureOnStartup / --install-firewall; exit after install.
+    var elevatedPort = ProtocolConstants.SessionPort;
+    for (var i = 0; i < args.Length - 1; i++)
+    {
+        if (args[i] is "--port" or "-p" && int.TryParse(args[i + 1], out var p))
+            elevatedPort = p;
+    }
+
+    return FirewallHelper.InstallElevatedChild(elevatedPort, ProtocolConstants.DiscoveryPort);
+}
+
 if (args.Contains("--install-firewall", StringComparer.OrdinalIgnoreCase))
 {
+    // Optional explicit alias — normal start already ensures firewall.
     return FirewallHelper.Install(ProtocolConstants.SessionPort, ProtocolConstants.DiscoveryPort);
 }
 
@@ -41,11 +55,13 @@ for (var i = 0; i < args.Length - 1; i++)
 
 Console.WriteLine($"BZ Link Client — {Environment.MachineName}");
 Console.WriteLine($"Session TCP {port} | Discovery UDP {ProtocolConstants.DiscoveryPort}");
+
+FirewallHelper.EnsureOnStartup(port, ProtocolConstants.DiscoveryPort);
+
 Console.WriteLine($"Autostart: {(Autostart.IsInstalled() ? "installed" : "not installed")} (use --install-autostart)");
 Console.WriteLine("Addresses Masters can Connect to:");
 foreach (var line in ListConnectHints(port))
     Console.WriteLine($"  {line}");
-Console.WriteLine("If Master finds no Clients: run elevated `--install-firewall`, then Connect by IP:port.");
 Console.WriteLine("Press Ctrl+C to stop.");
 
 using var cts = new CancellationTokenSource();
@@ -97,12 +113,15 @@ static void PrintHelp()
     Console.WriteLine("""
         BZ Link Client (headless)
 
-          (no args)                 Start discovery + session listener
+          (no args)                 Start discovery + session; auto-ensure firewall
           --port <n> / -p <n>       TCP session port (default 19500)
           --install-autostart       Add HKCU Run key for this executable
           --uninstall-autostart     Remove HKCU Run key
-          --install-firewall        Allow inbound TCP/UDP (Administrator)
+          --install-firewall        Optional: ensure firewall now (UAC if needed)
           --uninstall-firewall      Remove firewall rules (Administrator)
           --help / -h               Show this help
+
+        Firewall inbound TCP 19500 + UDP 19501 is applied automatically on start
+        when missing (one UAC prompt if not already Administrator).
         """);
 }

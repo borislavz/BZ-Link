@@ -37,17 +37,13 @@ Discovery is **UDP broadcast**, not multicast.
 
 ### If Master shows no Clients
 
-On the **Client PC** (Administrator):
-
-```powershell
-C:\develop\BZ-Link\BzLink.Client.exe --install-firewall
-# or: scripts\open-firewall.ps1
-```
+Client **auto-ensures** inbound firewall rules (TCP 19500, UDP 19501) on normal start. If rules are missing and the process is not elevated, Windows may show **one UAC prompt** — accept it. You do **not** need `--install-firewall` for normal use (that flag remains as an optional manual alias).
 
 Then on **Master**, either **Refresh LAN** again, or skip discovery:
 
 1. On Client console, note a printed address (e.g. `10.5.196.255:19500` or Tailscale `100.x.x.x:19500`).
 2. In Master, set **Host** = that IP, **Port** = `19500`, click **Connect**.
+
 
 ## Build / publish
 
@@ -93,8 +89,8 @@ HKCU `Run` value `BzLinkClient` → absolute path of that exe.
 
 ## Firewall / privileges
 
-- Inbound **TCP 19500** (session) and **UDP 19501** (discovery) must be allowed on the Client PC for remote Masters.
-- `BzLink.Client.exe --install-firewall` (elevated) or `scripts\open-firewall.ps1`.
+- Inbound **TCP 19500** (session) and **UDP 19501** (discovery) are ensured automatically when Client starts (idempotent). Accept the UAC prompt if shown once.
+- Optional: `BzLink.Client.exe --install-firewall` or `scripts\open-firewall.ps1`.
 - **Input injection** (`SendInput`) may not control UAC-elevated windows (UIPI).
 - Screen capture is GDI `BitBlt`; some DRM/fullscreen content may not capture.
 
