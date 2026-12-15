@@ -23,7 +23,9 @@
         <Border Grid.Row="2" Margin="0,24,0,16" Background="#2B2D31" CornerRadius="8" Padding="16"
                 VerticalAlignment="Center">
             <StackPanel HorizontalAlignment="Center">
-                <TextBlock Text="КОД ЗА ВРЪЗКА" FontSize="14" FontWeight="SemiBold" Opacity="0.9" HorizontalAlignment="Center"/>
+                <TextBlock Text="CONNECTION CODE" FontSize="12" Opacity="0.75" HorizontalAlignment="Center"/>
+                <TextBlock Text="КОД ЗА ВРЪЗКА" FontSize="14" FontWeight="SemiBold" Opacity="0.9"
+                           HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 <TextBlock x:Name="CodeText" Text="----" FontSize="48" FontWeight="Bold"
                            FontFamily="Consolas" HorizontalAlignment="Center" Margin="0,8,0,0"/>
                 <TextBlock x:Name="StatusText" Text="Starting…" TextWrapping="Wrap"
