@@ -14,7 +14,8 @@ internal static class FrameStreamer
         int maxWidth,
         int fps,
         Func<FrameMessage, CancellationToken, Task> send,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<double>? fpsReported = null)
     {
         var activeCodec = requestedCodec;
         var activeMaxWidth = VideoEncoder.MaxWidthFor(activeCodec, maxWidth);
@@ -32,6 +33,8 @@ internal static class FrameStreamer
         var encodeSw = new Stopwatch();
         var unchangedSkips = 0;
         var slowStreak = 0;
+        var sentInWindow = 0;
+        var fpsWindowStart = Stopwatch.GetTimestamp();
 
         try
         {
@@ -115,7 +118,17 @@ internal static class FrameStreamer
                 }
 
                 if (frame is not null)
+                {
                     await send(frame.Value, ct).ConfigureAwait(false);
+                    sentInWindow++;
+                    var fpsElapsed = Stopwatch.GetElapsedTime(fpsWindowStart);
+                    if (fpsElapsed.TotalSeconds >= 1.0)
+                    {
+                        fpsReported?.Invoke(sentInWindow / fpsElapsed.TotalSeconds);
+                        sentInWindow = 0;
+                        fpsWindowStart = Stopwatch.GetTimestamp();
+                    }
+                }
 
                 // Deadline pacing + shed FPS when capture/encode overruns the budget.
                 var elapsed = sw.Elapsed;

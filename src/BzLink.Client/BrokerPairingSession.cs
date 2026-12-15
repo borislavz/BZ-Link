@@ -16,6 +16,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
     public string? Code { get; private set; }
     public event Action<string>? CodeReceived;
     public event Action<string>? StatusChanged;
+    public event Action<double>? FpsUpdated;
     public event Action? SessionEnded;
 
     public BrokerPairingSession(string brokerWsUrl) => _brokerWsUrl = brokerWsUrl;
@@ -107,7 +108,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
             StatusChanged?.Invoke($"Streaming with {ack.Codec}…");
             var injector = new InputInjector(ox, oy, width, height);
             var codecSwitch = new CodecSwitch();
-            var inputTask = ReadInputLoopAsync(channel, injector, codecSwitch, sessionCts, StatusChanged);
+            var inputTask = ReadInputLoopAsync(channel, injector, codecSwitch, sessionCts);
             var streamTask = FrameStreamer.StreamAsync(
                 _capture,
                 ack.Codec,
@@ -117,7 +118,8 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
                 maxWidth: 1280,
                 fps: 6,
                 (frame, token) => channel.WriteAsync(MessageType.Frame, frame.Encode(), token),
-                ct);
+                ct,
+                fps => FpsUpdated?.Invoke(fps));
             await Task.WhenAny(inputTask, streamTask).ConfigureAwait(false);
             sessionCts.Cancel();
             try { await Task.WhenAll(Ignore(inputTask), Ignore(streamTask)).ConfigureAwait(false); }
@@ -142,8 +144,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
         WebSocketChannel channel,
         InputInjector injector,
         CodecSwitch codecSwitch,
-        CancellationTokenSource sessionCts,
-        Action<string>? statusChanged)
+        CancellationTokenSource sessionCts)
     {
         var ct = sessionCts.Token;
         while (!ct.IsCancellationRequested)
@@ -185,7 +186,6 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
                 {
                     var m = SetCodecMessage.Decode(msg.Value.Payload);
                     codecSwitch.Request(m.Codec);
-                    statusChanged?.Invoke($"Switching codec to {m.Codec}…");
                     break;
                 }
                 case MessageType.Disconnect:

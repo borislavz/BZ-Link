@@ -35,7 +35,9 @@
 
         <DockPanel Grid.Row="3" Margin="0,0,0,12" LastChildFill="True">
             <TextBlock x:Name="VersionText" DockPanel.Dock="Right" FontSize="11" Opacity="0.55"
-                       VerticalAlignment="Center" Margin="12,0,0,0" Text="v1.0.0"/>
+                       VerticalAlignment="Center" Margin="12,0,0,0" Text="v1.0.1"/>
+            <TextBlock x:Name="FpsText" DockPanel.Dock="Left" FontSize="11" Opacity="0.75"
+                       VerticalAlignment="Center" Margin="0,0,12,0" MinWidth="64" Text=""/>
             <TextBlock x:Name="BrokerText" FontSize="11" Opacity="0.55" TextWrapping="Wrap"
                        VerticalAlignment="Center"/>
         </DockPanel>

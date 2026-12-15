@@ -34,6 +34,7 @@ public partial class MainWindow : Window
             _lanServer = new SessionServer(_sessionPort);
             await _discovery.StartAsync(_cts.Token);
             await _lanServer.StartAsync(_cts.Token);
+            _lanServer.FpsUpdated += OnFpsUpdated;
             StatusText.Text = "LAN listening. Registering pairing code…";
         }
         catch (Exception ex)
@@ -43,6 +44,9 @@ public partial class MainWindow : Window
 
         _ = RunPairingAsync();
     }
+
+    private void OnFpsUpdated(double fps) =>
+        Dispatcher.Invoke(() => FpsText.Text = $"{fps:0.#} FPS");
 
     private async Task RunPairingAsync()
     {
@@ -54,9 +58,11 @@ public partial class MainWindow : Window
             CopyButton.IsEnabled = true;
         });
         _pairing.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
+        _pairing.FpsUpdated += OnFpsUpdated;
         _pairing.SessionEnded += () => Dispatcher.Invoke(() =>
         {
             StatusText.Text = "Session ended. Exit and relaunch Client for a new code.";
+            FpsText.Text = "";
         });
 
         try

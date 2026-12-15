@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -22,10 +23,15 @@ internal sealed class RemoteSession : IAsyncDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly VideoDecoder _decoder = new();
     private ScreenCodec _preferredCodec = ScreenCodec.Vp8;
+    private int _framesInWindow;
+    private long _fpsWindowStart;
+    private double _currentFps;
+    private bool _sessionActive;
 
     public string MachineName { get; private set; } = "";
     public int ScreenWidth { get; private set; }
     public int ScreenHeight { get; private set; }
+    public double CurrentFps => _currentFps;
     public ScreenCodec PreferredCodec
     {
         get => _preferredCodec;
@@ -125,8 +131,26 @@ internal sealed class RemoteSession : IAsyncDisposable
 
         var ack = new HelloAckMessage(true, PreferredCodec, "ok");
         await write(MessageType.HelloAck, ack.Encode()).ConfigureAwait(false);
-        StatusChanged?.Invoke($"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight}), codec {PreferredCodec}");
+        _sessionActive = true;
+        _framesInWindow = 0;
+        _fpsWindowStart = 0;
+        _currentFps = 0;
+        PublishConnectionStatus();
         _ = ct;
+    }
+
+    /// <summary>Machine, resolution, codec, and live FPS — kept across mid-session codec changes.</summary>
+    public string BuildConnectionStatus()
+    {
+        var fpsPart = _currentFps > 0 ? $"{_currentFps:0.#} FPS" : "… FPS";
+        return $"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight}), codec {PreferredCodec}, {fpsPart}";
+    }
+
+    private void PublishConnectionStatus()
+    {
+        if (!_sessionActive || string.IsNullOrEmpty(MachineName))
+            return;
+        StatusChanged?.Invoke(BuildConnectionStatus());
     }
 
     private async Task ReceiveLoopTcpAsync(CancellationToken ct)
@@ -145,6 +169,7 @@ internal sealed class RemoteSession : IAsyncDisposable
         catch (Exception ex) { StatusChanged?.Invoke($"Session error: {ex.Message}"); }
         finally
         {
+            _sessionActive = false;
             StatusChanged?.Invoke("Disconnected");
             Disconnected?.Invoke();
             await CleanupSocketAsync().ConfigureAwait(false);
@@ -167,6 +192,7 @@ internal sealed class RemoteSession : IAsyncDisposable
         catch (Exception ex) { StatusChanged?.Invoke($"Session error: {ex.Message}"); }
         finally
         {
+            _sessionActive = false;
             StatusChanged?.Invoke("Disconnected");
             Disconnected?.Invoke();
             await CleanupSocketAsync().ConfigureAwait(false);
@@ -180,11 +206,30 @@ internal sealed class RemoteSession : IAsyncDisposable
             var frame = FrameMessage.Decode(msg.Payload);
             var bitmap = _decoder.Decode(frame);
             if (bitmap is not null)
+            {
                 FrameReceived?.Invoke(bitmap);
+                NoteFrameForFps();
+            }
             return true;
         }
 
         return msg.Type != MessageType.Disconnect;
+    }
+
+    private void NoteFrameForFps()
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (_fpsWindowStart == 0)
+            _fpsWindowStart = now;
+        _framesInWindow++;
+        var elapsed = Stopwatch.GetElapsedTime(_fpsWindowStart);
+        if (elapsed.TotalSeconds < 1.0)
+            return;
+
+        _currentFps = _framesInWindow / elapsed.TotalSeconds;
+        _framesInWindow = 0;
+        _fpsWindowStart = now;
+        PublishConnectionStatus();
     }
 
     public Task SendMouseMoveAsync(int x, int y) =>
@@ -204,7 +249,8 @@ internal sealed class RemoteSession : IAsyncDisposable
         codec = NormalizeCodec(codec);
         _preferredCodec = codec;
         await SendAsync(MessageType.SetCodec, new SetCodecMessage(codec).Encode()).ConfigureAwait(false);
-        StatusChanged?.Invoke($"Requested codec {codec}");
+        // Keep the full connection status (machine / resolution / FPS); only refresh codec in-place.
+        PublishConnectionStatus();
     }
 
     private static ScreenCodec NormalizeCodec(ScreenCodec value) =>

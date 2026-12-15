@@ -14,6 +14,8 @@ internal sealed class SessionServer : IAsyncDisposable
     private Task? _acceptLoop;
     private int _busy;
 
+    public event Action<double>? FpsUpdated;
+
     public SessionServer(int port) => _port = port;
 
     public async Task StartAsync(CancellationToken ct)
@@ -99,7 +101,8 @@ internal sealed class SessionServer : IAsyncDisposable
                 maxWidth: 1600,
                 fps: 8,
                 (frame, token) => FramedMessage.WriteAsync(stream, MessageType.Frame, frame.Encode(), token),
-                ct);
+                ct,
+                fps => FpsUpdated?.Invoke(fps));
             await Task.WhenAny(inputTask, streamTask).ConfigureAwait(false);
             sessionCts.Cancel();
             try { await Task.WhenAll(IgnoreCancel(inputTask), IgnoreCancel(streamTask)).ConfigureAwait(false); }
