@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         ClientList.ItemsSource = _clients;
+        VersionText.Text = AppVersion.Display;
         Loaded += async (_, _) => await RefreshClientsAsync();
     }
 

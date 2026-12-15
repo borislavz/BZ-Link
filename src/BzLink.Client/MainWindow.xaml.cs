@@ -18,6 +18,7 @@ public partial class MainWindow : Window
         _sessionPort = sessionPort;
         InitializeComponent();
         BrokerText.Text = $"Broker: {_brokerUrl}";
+        VersionText.Text = AppVersion.Display;
         Loaded += MainWindow_Loaded;
         Closed += MainWindow_Closed;
     }
