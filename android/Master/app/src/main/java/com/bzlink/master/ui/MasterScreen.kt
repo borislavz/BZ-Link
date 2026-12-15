@@ -5,11 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
@@ -122,7 +124,7 @@ fun MasterScreen(
                     singleLine = true,
                     textStyle = TextStyle(
                         color = Fg,
-                        fontSize = 18.sp,
+                        fontSize = 15.sp,
                         fontFamily = FontFamily.Monospace,
                     ),
                     cursorBrush = SolidColor(Accent),
@@ -132,12 +134,13 @@ fun MasterScreen(
                     ),
                     keyboardActions = KeyboardActions(onGo = { onConnect() }),
                     modifier = Modifier
-                        .width(96.dp)
+                        .width(72.dp)
+                        .heightIn(max = 36.dp)
                         .background(Panel)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     decorationBox = { inner ->
                         if (state.code.isEmpty()) {
-                            Text("Code", color = Muted, fontSize = 14.sp)
+                            Text("Code", color = Muted, fontSize = 12.sp)
                         }
                         inner()
                     },
@@ -146,8 +149,13 @@ fun MasterScreen(
                     onClick = onConnect,
                     enabled = !state.connecting && state.code.length == 4,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.heightIn(max = 36.dp),
                 ) {
-                    Text(if (state.connecting) "…" else "Connect")
+                    Text(
+                        text = if (state.connecting) "…" else "Connect",
+                        fontSize = 13.sp,
+                    )
                 }
             } else {
                 IconButton(onClick = onToggleKeyboard) {
