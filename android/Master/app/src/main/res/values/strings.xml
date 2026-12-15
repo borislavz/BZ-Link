@@ -2,11 +2,11 @@
 <resources>
     <string name="app_name">BZ Link Master</string>
     <string name="brand">BZ Link</string>
-    <string name="code_hint">Code / Код</string>
+    <string name="code_hint">Code</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
-    <string name="keyboard">Keyboard / Клавиатура</string>
-    <string name="status_idle">Enter the 4-digit Client code.\nВъведете 4-цифрения код от Client.</string>
-    <string name="status_connecting">Connecting to broker… / Свързване с broker…</string>
+    <string name="keyboard">Keyboard</string>
+    <string name="status_idle">Enter the 4-digit Client code.</string>
+    <string name="status_connecting">Connecting to broker…</string>
     <string name="broker_hint">Broker: wss://bz-link.fly.dev/ws</string>
 </resources>

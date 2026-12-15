@@ -139,7 +139,7 @@ fun MasterScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     decorationBox = { inner ->
                         if (state.code.isEmpty()) {
-                            Text("Code / Код", color = Muted, fontSize = 14.sp)
+                            Text("Code", color = Muted, fontSize = 14.sp)
                         }
                         inner()
                     },
@@ -239,8 +239,7 @@ fun MasterScreen(
                     horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
-                        "Internet: enter Client's 4-digit code → Connect\n" +
-                            "Интернет: въведете 4-цифрения код от Client → Свържи",
+                        "Internet: enter Client's 4-digit code → Connect",
                         color = Muted,
                         fontSize = 14.sp,
                     )

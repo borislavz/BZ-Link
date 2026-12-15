@@ -9,7 +9,7 @@ Uses the same Master↔Client session protocol as the Windows WPF Master (broker
 - Android Studio Ladybug+ **or** JDK 17+ and Android SDK (API 35 / build-tools)
 - `ANDROID_HOME` (or `sdk.dir` in `local.properties`) pointing at the SDK
 
-## Build (debug APK)
+## Build (release APK)
 
 From this folder (`android/Master`):
 
@@ -17,33 +17,37 @@ From this folder (`android/Master`):
 # Once: create local.properties if Android Studio did not
 # echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
-./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease
 ```
 
 APK output:
 
 ```text
-app/build/outputs/apk/debug/app-debug.apk
+app/build/outputs/apk/release/app-release.apk
 ```
 
-Install on a device/emulator:
+**Signing:** the `release` build type is signed with the standard Android **debug keystore** (`~/.android/debug.keystore`, alias `androiddebugkey`) via `signingConfigs.releaseDev` in `app/build.gradle.kts`. That makes the APK installable for local/dev sideload. It is **not** a Play Store upload key — replace `releaseDev` with your own keystore before wider distribution.
+
+Install:
 
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-Release (unsigned, for local testing):
+### Debug APK (optional)
 
 ```bash
-./gradlew :app:assembleRelease
+./gradlew :app:assembleDebug
+# → app/build/outputs/apk/debug/app-debug.apk
+# versionName is 1.0.1-debug; applicationId ends with .debug
 ```
 
 ## Use
 
 1. On the remote PC, run **BzLink.Client** and note the **4-digit** code.
-2. Open **BZ Link Master** on Android, enter the code, tap **Connect / Свържи**.
+2. Open **BZ Link Master** on Android, enter the code, tap **Connect**.
 3. Local cursor follows your finger. Tap = left click; free move = cursor only (no mouse button — won’t select text); long-press then release = right click; long-press then move = left-button drag. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom. Keyboard icon opens the soft keyboard for typing.
-4. **Disconnect / Прекрати** sends a clean `Disconnect` and closes the WebSocket.
+4. **Disconnect** sends a clean `Disconnect` and closes the WebSocket.
 
 Override broker URL at build time by editing `DEFAULT_BROKER_WS` in `app/build.gradle.kts` (or set the constant used by `RemoteSession`).
 

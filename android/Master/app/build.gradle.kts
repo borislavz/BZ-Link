@@ -12,9 +12,22 @@ android {
         applicationId = "com.bzlink.master"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
+        versionCode = 3
         versionName = "1.0.1"
         buildConfigField("String", "DEFAULT_BROKER_WS", "\"wss://bz-link.fly.dev/ws\"")
+    }
+
+    // Release is signed with the Android debug keystore so the APK is
+    // sideloadable without a Play Store upload key. Replace with a real
+    // release keystore before distributing outside local/dev testing.
+    signingConfigs {
+        create("releaseDev") {
+            val debugStore = file("${System.getProperty("user.home")}/.android/debug.keystore")
+            storeFile = debugStore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -24,6 +37,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            signingConfig = signingConfigs.getByName("releaseDev")
         }
         debug {
             applicationIdSuffix = ".debug"
