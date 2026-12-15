@@ -20,6 +20,11 @@
             <TextBlock Text="BZ Link" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0"/>
             <TextBox x:Name="CodeBox" Width="100" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
                      MaxLength="6" ToolTip="6-digit pairing code from Client" FontFamily="Consolas" FontSize="16"/>
+            <ComboBox x:Name="CodecBox" Width="90" Height="30" Margin="0,0,8,0" SelectedIndex="0"
+                      ToolTip="Screen codec (VP8 default)">
+                <ComboBoxItem Content="VP8" Tag="vp8"/>
+                <ComboBoxItem Content="AV1" Tag="av1"/>
+            </ComboBox>
             <Button x:Name="PairButton" Content="Connect code" Width="110" Height="30" Margin="0,0,16,0" Click="PairButton_Click"/>
             <Button x:Name="RefreshButton" Content="Refresh LAN" Width="110" Height="30" Margin="0,0,8,0" Click="RefreshButton_Click"/>
             <TextBox x:Name="HostBox" Width="140" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"

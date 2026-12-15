@@ -89,7 +89,15 @@ internal sealed class SessionServer : IAsyncDisposable
 
             var injector = new InputInjector(ox, oy, width, height);
             var inputTask = ReadInputLoopAsync(stream, injector, sessionCts);
-            var streamTask = StreamFramesAsync(stream, width, height, ct);
+            var streamTask = FrameStreamer.StreamAsync(
+                _capture,
+                ack.Codec,
+                width,
+                height,
+                maxWidth: 1600,
+                fps: 8,
+                (frame, token) => FramedMessage.WriteAsync(stream, MessageType.Frame, frame.Encode(), token),
+                ct);
             await Task.WhenAny(inputTask, streamTask).ConfigureAwait(false);
             sessionCts.Cancel();
             try { await Task.WhenAll(IgnoreCancel(inputTask), IgnoreCancel(streamTask)).ConfigureAwait(false); }
@@ -107,21 +115,6 @@ internal sealed class SessionServer : IAsyncDisposable
         {
             Interlocked.Exchange(ref _busy, 0);
             Console.WriteLine($"Master disconnected: {remote}");
-        }
-    }
-
-    private async Task StreamFramesAsync(NetworkStream stream, int width, int height, CancellationToken ct)
-    {
-        // ~8–10 FPS keeps LAN loopback demo responsive without saturating CPU.
-        var delay = TimeSpan.FromMilliseconds(120);
-        while (!ct.IsCancellationRequested)
-        {
-            var jpeg = _capture.CaptureJpeg(maxWidth: 1600, quality: 55);
-            var frame = new FrameMessage(width, height, jpeg);
-            // Re-read actual encoded dimensions from capture scale path: FrameMessage width/height
-            // are remote desktop coordinates for input mapping, not JPEG pixel size.
-            await FramedMessage.WriteAsync(stream, MessageType.Frame, frame.Encode(), ct).ConfigureAwait(false);
-            await Task.Delay(delay, ct).ConfigureAwait(false);
         }
     }
 

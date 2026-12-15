@@ -100,10 +100,17 @@ After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If y
 - Firewall inbound TCP 19500 + UDP 19501 is **auto-ensured** on Client start (UAC once if needed).
 - `--install-autostart` / `--uninstall-autostart` for HKCU Run (optional; pairing is session-oriented).
 
+## Screen codecs
+
+Master picks **VP8** (default) or **AV1** before connect. Client encodes with FFmpeg (`libvpx` / `libaom-av1` via Sdcb.FFmpeg). If the chosen encoder fails to load, Client falls back to **JPEG** automatically (not offered in the UI).
+
+Typical LAN settings: ~1600px wide, ~8 FPS. Broker path: ~1280px, ~6 FPS.
+
 ## Privileges notes
 
 - `SendInput` may not control UAC-elevated windows on the Client PC.
 - Screen capture is GDI `BitBlt`.
+
 
 ## Out of scope
 

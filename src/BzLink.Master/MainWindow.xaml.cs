@@ -1,7 +1,9 @@
 ﻿using System.Collections.ObjectModel;
 using System.Net;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BzLink.Protocol;
 
@@ -40,6 +42,7 @@ public partial class MainWindow : Window
                 RemoteImage.Source = null;
             });
 
+            _session.PreferredCodec = SelectedCodec();
             await _session.ConnectWithCodeAsync(_brokerUrl, code);
             _connected = true;
             SetConnectedUi(connecting: false);
@@ -143,6 +146,7 @@ public partial class MainWindow : Window
                 RemoteImage.Source = null;
             });
 
+            _session.PreferredCodec = SelectedCodec();
             await _session.ConnectAsync(host, port);
             _connected = true;
             SetConnectedUi(connecting: false);
@@ -157,6 +161,17 @@ public partial class MainWindow : Window
         }
     }
 
+    private ScreenCodec SelectedCodec()
+    {
+        if (CodecBox.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        {
+            if (string.Equals(tag, "av1", StringComparison.OrdinalIgnoreCase))
+                return ScreenCodec.Av1;
+        }
+
+        return ScreenCodec.Vp8;
+    }
+
     private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {
         await DisposeSessionAsync();
@@ -166,7 +181,7 @@ public partial class MainWindow : Window
         StatusText.Text = "Disconnected.";
     }
 
-    private void OnFrame(BitmapImage image)
+    private void OnFrame(BitmapSource image)
     {
         Dispatcher.Invoke(() => RemoteImage.Source = image);
     }
@@ -177,6 +192,7 @@ public partial class MainWindow : Window
         ConnectButton.IsEnabled = idle;
         PairButton.IsEnabled = idle;
         CodeBox.IsEnabled = idle;
+        CodecBox.IsEnabled = idle;
         DisconnectButton.IsEnabled = _connected || connecting;
         RefreshButton.IsEnabled = idle;
     }

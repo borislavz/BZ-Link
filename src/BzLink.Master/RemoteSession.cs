@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Windows.Media.Imaging;
 using BzLink.Protocol;
+using System.Windows.Media;
 
 namespace BzLink.Master;
 
@@ -19,15 +20,22 @@ internal sealed class RemoteSession : IAsyncDisposable
     private CancellationTokenSource? _cts;
     private Task? _receiveLoop;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly VideoDecoder _decoder = new();
+    private ScreenCodec _preferredCodec = ScreenCodec.Vp8;
 
     public string MachineName { get; private set; } = "";
     public int ScreenWidth { get; private set; }
     public int ScreenHeight { get; private set; }
+    public ScreenCodec PreferredCodec
+    {
+        get => _preferredCodec;
+        set => _preferredCodec = value is ScreenCodec.Vp8 or ScreenCodec.Av1 ? value : ScreenCodec.Vp8;
+    }
     public bool IsConnected =>
         _mode == Mode.Tcp ? _tcp?.Connected == true
         : _mode == Mode.WebSocket && _ws?.State == WebSocketState.Open;
 
-    public event Action<BitmapImage>? FrameReceived;
+    public event Action<BitmapSource>? FrameReceived;
     public event Action<string>? StatusChanged;
     public event Action? Disconnected;
 
@@ -115,9 +123,9 @@ internal sealed class RemoteSession : IAsyncDisposable
         ScreenWidth = hello.ScreenWidth;
         ScreenHeight = hello.ScreenHeight;
 
-        var ack = new HelloAckMessage(true, "ok");
+        var ack = new HelloAckMessage(true, PreferredCodec, "ok");
         await write(MessageType.HelloAck, ack.Encode()).ConfigureAwait(false);
-        StatusChanged?.Invoke($"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight})");
+        StatusChanged?.Invoke($"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight}), codec {PreferredCodec}");
         _ = ct;
     }
 
@@ -170,7 +178,9 @@ internal sealed class RemoteSession : IAsyncDisposable
         if (msg.Type == MessageType.Frame)
         {
             var frame = FrameMessage.Decode(msg.Payload);
-            FrameReceived?.Invoke(DecodeJpeg(frame.JpegBytes));
+            var bitmap = _decoder.Decode(frame);
+            if (bitmap is not null)
+                FrameReceived?.Invoke(bitmap);
             return true;
         }
 
@@ -269,17 +279,10 @@ internal sealed class RemoteSession : IAsyncDisposable
         return (type ?? WebSocketMessageType.Binary, ms.ToArray());
     }
 
-    private static BitmapImage DecodeJpeg(byte[] jpeg)
+    public async ValueTask DisposeAsync()
     {
-        var image = new BitmapImage();
-        using var ms = new MemoryStream(jpeg);
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = ms;
-        image.EndInit();
-        image.Freeze();
-        return image;
+        await DisconnectAsync().ConfigureAwait(false);
+        _decoder.Dispose();
+        _sendLock.Dispose();
     }
-
-    public async ValueTask DisposeAsync() => await DisconnectAsync().ConfigureAwait(false);
 }

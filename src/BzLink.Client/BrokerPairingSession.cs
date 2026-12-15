@@ -104,9 +104,18 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
                 return;
             }
 
+            StatusChanged?.Invoke($"Streaming with {ack.Codec}…");
             var injector = new InputInjector(ox, oy, width, height);
             var inputTask = ReadInputLoopAsync(channel, injector, sessionCts);
-            var streamTask = StreamFramesAsync(channel, width, height, ct);
+            var streamTask = FrameStreamer.StreamAsync(
+                _capture,
+                ack.Codec,
+                width,
+                height,
+                maxWidth: 1280,
+                fps: 6,
+                (frame, token) => channel.WriteAsync(MessageType.Frame, frame.Encode(), token),
+                ct);
             await Task.WhenAny(inputTask, streamTask).ConfigureAwait(false);
             sessionCts.Cancel();
             try { await Task.WhenAll(Ignore(inputTask), Ignore(streamTask)).ConfigureAwait(false); }
@@ -124,18 +133,6 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
             Interlocked.Exchange(ref _busy, 0);
             StatusChanged?.Invoke("Session ended.");
             SessionEnded?.Invoke();
-        }
-    }
-
-    private async Task StreamFramesAsync(WebSocketChannel channel, int width, int height, CancellationToken ct)
-    {
-        var delay = TimeSpan.FromMilliseconds(150); // slightly slower over relay
-        while (!ct.IsCancellationRequested)
-        {
-            var jpeg = _capture.CaptureJpeg(maxWidth: 1280, quality: 50);
-            var frame = new FrameMessage(width, height, jpeg);
-            await channel.WriteAsync(MessageType.Frame, frame.Encode(), ct).ConfigureAwait(false);
-            await Task.Delay(delay, ct).ConfigureAwait(false);
         }
     }
 

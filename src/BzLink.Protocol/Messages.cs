@@ -31,45 +31,83 @@ public readonly record struct HelloMessage(string MachineName, int ScreenWidth, 
     }
 }
 
-public readonly record struct HelloAckMessage(bool Accepted, string Reason)
+/// <summary>Master → Client: accept + requested screen codec.</summary>
+public readonly record struct HelloAckMessage(bool Accepted, ScreenCodec Codec, string Reason)
 {
     public byte[] Encode()
     {
         var reasonBytes = Encoding.UTF8.GetBytes(Reason ?? string.Empty);
-        var buffer = new byte[3 + reasonBytes.Length];
+        var buffer = new byte[4 + reasonBytes.Length];
         buffer[0] = Accepted ? (byte)1 : (byte)0;
-        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(1, 2), (ushort)reasonBytes.Length);
-        reasonBytes.CopyTo(buffer.AsSpan(3));
+        buffer[1] = (byte)Codec;
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(2, 2), (ushort)reasonBytes.Length);
+        reasonBytes.CopyTo(buffer.AsSpan(4));
         return buffer;
     }
 
     public static HelloAckMessage Decode(ReadOnlySpan<byte> data)
     {
-        var accepted = data[0] != 0;
+        // v2+: [accepted][codec][reasonLen u16][reason]
+        // v1:  [accepted][reasonLen u16][reason] — treat as JPEG
+        if (data.Length >= 4)
+        {
+            var reasonLenV2 = BinaryPrimitives.ReadUInt16LittleEndian(data[2..]);
+            if (4 + reasonLenV2 == data.Length)
+            {
+                return new HelloAckMessage(
+                    data[0] != 0,
+                    (ScreenCodec)data[1],
+                    Encoding.UTF8.GetString(data.Slice(4, reasonLenV2)));
+            }
+        }
+
         var reasonLen = BinaryPrimitives.ReadUInt16LittleEndian(data[1..]);
-        var reason = Encoding.UTF8.GetString(data.Slice(3, reasonLen));
-        return new HelloAckMessage(accepted, reason);
+        return new HelloAckMessage(
+            data[0] != 0,
+            ScreenCodec.Jpeg,
+            Encoding.UTF8.GetString(data.Slice(3, reasonLen)));
     }
 }
 
-public readonly record struct FrameMessage(int Width, int Height, byte[] JpegBytes)
+public readonly record struct FrameMessage(int Width, int Height, ScreenCodec Codec, FrameFlags Flags, byte[] Payload)
 {
     public byte[] Encode()
     {
-        var buffer = new byte[8 + JpegBytes.Length];
+        var buffer = new byte[10 + Payload.Length];
         BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(0, 4), Width);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(4, 4), Height);
-        JpegBytes.CopyTo(buffer.AsSpan(8));
+        buffer[8] = (byte)Codec;
+        buffer[9] = (byte)Flags;
+        Payload.CopyTo(buffer.AsSpan(10));
         return buffer;
     }
 
     public static FrameMessage Decode(byte[] data)
     {
-        var width = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(0, 4));
-        var height = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4, 4));
-        var jpeg = new byte[data.Length - 8];
-        Buffer.BlockCopy(data, 8, jpeg, 0, jpeg.Length);
-        return new FrameMessage(width, height, jpeg);
+        // New layout: 10-byte header. Old JPEG layout was 8-byte header (width/height only).
+        if (data.Length >= 10)
+        {
+            var codecByte = data[8];
+            if (codecByte <= (byte)ScreenCodec.Av1)
+            {
+                var width = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(0, 4));
+                var height = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4, 4));
+                var codec = (ScreenCodec)codecByte;
+                var flags = (FrameFlags)data[9];
+                var payload = new byte[data.Length - 10];
+                Buffer.BlockCopy(data, 10, payload, 0, payload.Length);
+                return new FrameMessage(width, height, codec, flags, payload);
+            }
+        }
+
+        // Legacy JPEG frames
+        {
+            var width = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(0, 4));
+            var height = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4, 4));
+            var jpeg = new byte[data.Length - 8];
+            Buffer.BlockCopy(data, 8, jpeg, 0, jpeg.Length);
+            return new FrameMessage(width, height, ScreenCodec.Jpeg, FrameFlags.Keyframe, jpeg);
+        }
     }
 }
 
