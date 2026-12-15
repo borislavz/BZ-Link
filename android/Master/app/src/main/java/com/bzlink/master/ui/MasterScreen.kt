@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bzlink.master.protocol.MouseButtonKind
 
 private val Bg = Color(0xFF1E1F22)
 private val Panel = Color(0xFF111214)
@@ -65,7 +66,7 @@ fun MasterApp(viewModel: SessionViewModel) {
             onToggleKeyboard = viewModel::toggleKeyboard,
             mapToRemote = viewModel::mapToRemote,
             onMove = viewModel::sendMouseMove,
-            onButton = { x, y, down -> viewModel.sendMouseButton(x, y, down) },
+            onButton = { x, y, down, button -> viewModel.sendMouseButton(x, y, down, button) },
             onWheel = viewModel::sendMouseWheel,
             onAndroidKey = viewModel::sendAndroidKey,
         )
@@ -81,7 +82,7 @@ fun MasterScreen(
     onToggleKeyboard: () -> Unit,
     mapToRemote: (Float, Float, Float, Float) -> Pair<Int, Int>?,
     onMove: (Int, Int) -> Unit,
-    onButton: (Int, Int, Boolean) -> Unit,
+    onButton: (Int, Int, Boolean, MouseButtonKind) -> Unit,
     onWheel: (Int, Int, Int) -> Unit,
     onAndroidKey: (Int, Boolean) -> Boolean,
 ) {
