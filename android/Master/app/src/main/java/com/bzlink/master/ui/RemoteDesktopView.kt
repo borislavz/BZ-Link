@@ -1,36 +1,32 @@
 package com.bzlink.master.ui
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.PointF
+import android.view.GestureDetector
 import android.view.MotionEvent
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.Box
+import android.view.ScaleGestureDetector
+import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.pointerInteropFilter
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Full-screen remote desktop surface: pinch-zoom / pan, tap = click, drag = mouse drag,
- * two-finger vertical scroll ≈ mouse wheel.
+ * Full-screen remote desktop surface.
+ *
+ * Gesture split:
+ * - 1 finger: remote mouse (tap = click, drag = move while held)
+ * - 2 fingers: pinch zoom via [ScaleGestureDetector]; pan while scale > 1
+ * - 2-finger vertical drag at scale == 1: mouse wheel (optional scroll)
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun RemoteDesktopView(
     bitmap: Bitmap?,
@@ -40,122 +36,334 @@ fun RemoteDesktopView(
     onWheel: (x: Int, y: Int, delta: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    val callbacks = remember(mapToRemote, onMove, onButton, onWheel) {
+        ZoomCallbacks(mapToRemote, onMove, onButton, onWheel)
+    }
 
-    var pointerDown by remember { mutableStateOf(false) }
-    var downPos by remember { mutableStateOf(Offset.Zero) }
-    var lastRemote by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var activePointers by remember { mutableIntStateOf(0) }
-    var lastScrollY by remember { mutableFloatStateOf(0f) }
+    AndroidView(
+        modifier = modifier.fillMaxSize(),
+        factory = { context ->
+            ZoomableRemoteSurface(context).also { it.callbacks = callbacks }
+        },
+        update = { view ->
+            view.callbacks = callbacks
+            view.setBitmap(bitmap)
+        },
+    )
+}
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .onSizeChanged { viewSize = it }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    if (activePointers >= 2) {
-                        scale = (scale * zoom).coerceIn(1f, 5f)
-                        offset += pan
-                        if (scale <= 1.01f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        }
-                    }
+private class ZoomCallbacks(
+    val mapToRemote: (viewX: Float, viewY: Float, viewW: Float, viewH: Float) -> Pair<Int, Int>?,
+    val onMove: (x: Int, y: Int) -> Unit,
+    val onButton: (x: Int, y: Int, down: Boolean) -> Unit,
+    val onWheel: (x: Int, y: Int, delta: Int) -> Unit,
+)
+
+@SuppressLint("ClickableViewAccessibility")
+private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
+    var callbacks: ZoomCallbacks? = null
+
+    private val imageView = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.MATRIX
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+    }
+
+    private var bitmap: Bitmap? = null
+    private var scale = 1f
+    private var translateX = 0f
+    private var translateY = 0f
+
+    private var mouseActive = false
+    private var lastRemote: Pair<Int, Int>? = null
+    private var lastCentroid: PointF? = null
+    private var lastScrollY = 0f
+    private var multiTouch = false
+    private var lastFocusX = 0f
+    private var lastFocusY = 0f
+
+    private val drawMatrix = Matrix()
+    private val baseMatrix = Matrix()
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                cancelMouse()
+                multiTouch = true
+                lastFocusX = detector.focusX
+                lastFocusY = detector.focusY
+                lastCentroid = PointF(detector.focusX, detector.focusY)
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val focusX = detector.focusX
+                val focusY = detector.focusY
+                val factor = detector.scaleFactor
+                val newScale = (scale * factor).coerceIn(MIN_SCALE, MAX_SCALE)
+
+                // Zoom around the pinch focus, then pan by focus movement.
+                translateX = focusX - (focusX - translateX) * (newScale / scale)
+                translateY = focusY - (focusY - translateY) * (newScale / scale)
+                scale = newScale
+                translateX += focusX - lastFocusX
+                translateY += focusY - lastFocusY
+                lastFocusX = focusX
+                lastFocusY = focusY
+
+                if (scale <= 1.01f) {
+                    scale = 1f
+                    translateX = 0f
+                    translateY = 0f
+                }
+                clampTranslation()
+                applyTransform()
+                lastCentroid = PointF(focusX, focusY)
+                return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                lastFocusX = detector.focusX
+                lastFocusY = detector.focusY
+                lastCentroid = PointF(detector.focusX, detector.focusY)
+            }
+        },
+    )
+
+    // Double-tap resets zoom (nice UX; does not conflict with single-tap click timing much
+    // because we still send mouse down/up on single taps via onTouch).
+    private val gestureDetector = GestureDetector(
+        context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                scale = 1f
+                translateX = 0f
+                translateY = 0f
+                applyTransform()
+                return true
+            }
+        },
+    )
+
+    init {
+        addView(imageView)
+        setOnTouchListener { _, event -> handleTouch(event) }
+    }
+
+    fun setBitmap(bmp: Bitmap?) {
+        if (bmp === bitmap) return
+        bitmap = bmp
+        if (bmp == null || bmp.isRecycled) {
+            imageView.setImageBitmap(null)
+            return
+        }
+        imageView.setImageBitmap(bmp)
+        // Rebuild fit matrix after layout; if already laid out, apply now.
+        if (width > 0 && height > 0) {
+            rebuildBaseMatrix()
+            applyTransform()
+        } else {
+            post {
+                rebuildBaseMatrix()
+                applyTransform()
+            }
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        rebuildBaseMatrix()
+        clampTranslation()
+        applyTransform()
+    }
+
+    private fun rebuildBaseMatrix() {
+        val bmp = bitmap ?: return
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        if (vw <= 0f || vh <= 0f || bmp.width <= 0 || bmp.height <= 0) return
+
+        val fit = min(vw / bmp.width, vh / bmp.height)
+        val drawW = bmp.width * fit
+        val drawH = bmp.height * fit
+        val dx = (vw - drawW) / 2f
+        val dy = (vh - drawH) / 2f
+        baseMatrix.reset()
+        baseMatrix.setScale(fit, fit)
+        baseMatrix.postTranslate(dx, dy)
+    }
+
+    private fun applyTransform() {
+        drawMatrix.set(baseMatrix)
+        // User zoom/pan is applied in view space around the view origin after the fit matrix.
+        // Equivalent: scale about view center via translate → scale → translate, then add pan.
+        val cx = width / 2f
+        val cy = height / 2f
+        drawMatrix.postScale(scale, scale, cx, cy)
+        drawMatrix.postTranslate(translateX, translateY)
+        imageView.imageMatrix = drawMatrix
+    }
+
+    private fun clampTranslation() {
+        if (scale <= 1f) {
+            translateX = 0f
+            translateY = 0f
+            return
+        }
+        val bmp = bitmap ?: return
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        if (vw <= 0f || vh <= 0f) return
+
+        val fit = min(vw / bmp.width, vh / bmp.height)
+        val drawW = bmp.width * fit * scale
+        val drawH = bmp.height * fit * scale
+        // Max pan so content edges can reach view edges (or center if content smaller).
+        val maxX = max(0f, (drawW - vw) / 2f)
+        val maxY = max(0f, (drawH - vh) / 2f)
+        translateX = translateX.coerceIn(-maxX, maxX)
+        translateY = translateY.coerceIn(-maxY, maxY)
+    }
+
+    /** Undo zoom/pan so [mapToRemote] sees fit-letterboxed view coordinates. */
+    private fun toContent(x: Float, y: Float): PointF {
+        val cx = width / 2f
+        val cy = height / 2f
+        val sx = (x - translateX - cx) / scale + cx
+        val sy = (y - translateY - cy) / scale + cy
+        return PointF(sx, sy)
+    }
+
+    private fun handleTouch(event: MotionEvent): Boolean {
+        gestureDetector.onTouchEvent(event)
+        scaleDetector.onTouchEvent(event)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                multiTouch = false
+                lastCentroid = null
+                mouseActive = true
+                lastScrollY = event.y
+                sendMouseDown(event.x, event.y)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                cancelMouse()
+                multiTouch = true
+                if (event.pointerCount >= 2) {
+                    lastCentroid = centroid(event)
+                    lastScrollY = lastCentroid!!.y
                 }
             }
-            .pointerInteropFilter { event ->
-                activePointers = event.pointerCount
-                val w = viewSize.width.toFloat()
-                val h = viewSize.height.toFloat()
-                fun toContent(x: Float, y: Float): Offset {
-                    val cx = w / 2f
-                    val cy = h / 2f
-                    val sx = (x - cx - offset.x) / scale + cx
-                    val sy = (y - cy - offset.y) / scale + cy
-                    return Offset(sx, sy)
-                }
-
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        pointerDown = true
-                        downPos = Offset(event.x, event.y)
-                        lastScrollY = event.y
-                        val content = toContent(event.x, event.y)
-                        val remote = mapToRemote(content.x, content.y, w, h)
-                        lastRemote = remote
-                        if (remote != null) {
-                            onMove(remote.first, remote.second)
-                            onButton(remote.first, remote.second, true)
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (event.pointerCount >= 2) {
-                            val y = event.getY(0)
-                            val dy = y - lastScrollY
-                            if (abs(dy) > 24f) {
-                                val content = toContent(event.x, event.y)
-                                val remote = mapToRemote(content.x, content.y, w, h) ?: lastRemote
-                                if (remote != null) {
-                                    val delta = if (dy > 0) 120 else -120
-                                    onWheel(remote.first, remote.second, delta)
-                                }
-                                lastScrollY = y
-                            }
-                            true
-                        } else if (pointerDown) {
-                            val content = toContent(event.x, event.y)
-                            val remote = mapToRemote(content.x, content.y, w, h)
-                            if (remote != null) {
-                                onMove(remote.first, remote.second)
-                                lastRemote = remote
-                            }
-                            true
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount >= 2 || scaleDetector.isInProgress) {
+                    cancelMouse()
+                    multiTouch = true
+                    val c = centroid(event)
+                    val prev = lastCentroid
+                    if (prev != null && !scaleDetector.isInProgress) {
+                        if (scale > 1f) {
+                            // Two-finger pan while zoomed (pinch owns motion while isInProgress).
+                            translateX += c.x - prev.x
+                            translateY += c.y - prev.y
+                            clampTranslation()
+                            applyTransform()
                         } else {
-                            false
-                        }
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (pointerDown) {
-                            val content = toContent(event.x, event.y)
-                            val remote = mapToRemote(content.x, content.y, w, h) ?: lastRemote
-                            if (remote != null) {
-                                onButton(remote.first, remote.second, false)
+                            // At fit scale: vertical two-finger drag ≈ mouse wheel.
+                            val dy = c.y - lastScrollY
+                            if (abs(dy) > 24f) {
+                                val content = toContent(c.x, c.y)
+                                val remote = mapPoint(content.x, content.y) ?: lastRemote
+                                if (remote != null) {
+                                    callbacks?.onWheel(
+                                        remote.first,
+                                        remote.second,
+                                        if (dy > 0) 120 else -120,
+                                    )
+                                }
+                                lastScrollY = c.y
                             }
                         }
-                        pointerDown = false
-                        true
                     }
-                    MotionEvent.ACTION_POINTER_DOWN -> {
-                        if (pointerDown) {
-                            lastRemote?.let { onButton(it.first, it.second, false) }
-                            pointerDown = false
-                        }
-                        lastScrollY = event.y
-                        true
-                    }
-                    else -> false
+                    lastCentroid = c
+                } else if (mouseActive && !multiTouch) {
+                    sendMouseMove(event.x, event.y)
                 }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (bitmap != null && !bitmap.isRecycled) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Remote desktop",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    },
-            )
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                lastCentroid = if (event.pointerCount > 2) {
+                    // Remaining fingers after one lifts — recompute excluding the lifting pointer.
+                    val skip = event.actionIndex
+                    var sx = 0f
+                    var sy = 0f
+                    var n = 0
+                    for (i in 0 until event.pointerCount) {
+                        if (i == skip) continue
+                        sx += event.getX(i)
+                        sy += event.getY(i)
+                        n++
+                    }
+                    if (n > 0) PointF(sx / n, sy / n) else null
+                } else {
+                    null
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (mouseActive) {
+                    sendMouseUp(event.x, event.y)
+                }
+                mouseActive = false
+                multiTouch = false
+                lastCentroid = null
+            }
         }
+        return true
+    }
+
+    private fun centroid(event: MotionEvent): PointF {
+        var sx = 0f
+        var sy = 0f
+        val n = event.pointerCount
+        for (i in 0 until n) {
+            sx += event.getX(i)
+            sy += event.getY(i)
+        }
+        return PointF(sx / n, sy / n)
+    }
+
+    private fun mapPoint(x: Float, y: Float): Pair<Int, Int>? {
+        val cb = callbacks ?: return null
+        return cb.mapToRemote(x, y, width.toFloat(), height.toFloat())
+    }
+
+    private fun sendMouseDown(x: Float, y: Float) {
+        val content = toContent(x, y)
+        val remote = mapPoint(content.x, content.y) ?: return
+        lastRemote = remote
+        callbacks?.onMove(remote.first, remote.second)
+        callbacks?.onButton(remote.first, remote.second, true)
+    }
+
+    private fun sendMouseMove(x: Float, y: Float) {
+        val content = toContent(x, y)
+        val remote = mapPoint(content.x, content.y) ?: return
+        lastRemote = remote
+        callbacks?.onMove(remote.first, remote.second)
+    }
+
+    private fun sendMouseUp(x: Float, y: Float) {
+        val content = toContent(x, y)
+        val remote = mapPoint(content.x, content.y) ?: lastRemote ?: return
+        callbacks?.onButton(remote.first, remote.second, false)
+    }
+
+    private fun cancelMouse() {
+        if (!mouseActive) return
+        mouseActive = false
+        lastRemote?.let { callbacks?.onButton(it.first, it.second, false) }
+    }
+
+    companion object {
+        private const val MIN_SCALE = 1f
+        private const val MAX_SCALE = 5f
     }
 }
