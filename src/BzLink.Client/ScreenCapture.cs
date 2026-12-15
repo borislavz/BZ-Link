@@ -9,6 +9,13 @@ internal sealed class ScreenCapture : IDisposable
 {
     private readonly object _gate = new();
     private MemoryStream? _jpegBuffer;
+    private IntPtr _memDc = IntPtr.Zero;
+    private IntPtr _hBitmap = IntPtr.Zero;
+    private IntPtr _oldObj = IntPtr.Zero;
+    private int _bufW;
+    private int _bufH;
+    private byte[]? _bgr;
+    private ImageCodecInfo? _jpegEncoder;
 
     public (int Width, int Height) GetVirtualScreenSize()
     {
@@ -27,79 +34,153 @@ internal sealed class ScreenCapture : IDisposable
         return (x, y, w, h);
     }
 
-    /// <summary>BGR24 packed bitmap, even dimensions (for YUV420).</summary>
-    public (int Width, int Height, byte[] Bgr) CaptureBgr(int maxWidth)
+    /// <summary>BGR24 packed bitmap, even dimensions (for YUV420). Reuses internal buffer.</summary>
+    public (int Width, int Height, byte[] Bgr, ulong ContentHash) CaptureBgr(int maxWidth)
     {
         lock (_gate)
         {
-            using var bitmap = CaptureBitmap(maxWidth);
-            var w = bitmap.Width & ~1;
-            var h = bitmap.Height & ~1;
-            if (w <= 0 || h <= 0)
-                throw new InvalidOperationException("Invalid capture size.");
+            var (w, h) = CaptureScaled(maxWidth, out var bgr);
+            var hash = FrameHash.Compute(bgr, w * h * 3);
+            return (w, h, bgr, hash);
+        }
+    }
 
+    public (byte[] Jpeg, ulong ContentHash) CaptureJpeg(int maxWidth, int quality)
+    {
+        lock (_gate)
+        {
+            var (w, h) = CaptureScaled(maxWidth, out var bgr);
+            var hash = FrameHash.Compute(bgr, w * h * 3);
+
+            using var bitmap = new Bitmap(w, h, PixelFormat.Format24bppRgb);
             var rect = new Rectangle(0, 0, w, h);
-            var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            var data = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
             try
             {
-                var stride = data.Stride;
-                var bgr = new byte[w * h * 3];
                 for (var y = 0; y < h; y++)
-                {
-                    Marshal.Copy(data.Scan0 + y * stride, bgr, y * w * 3, w * 3);
-                }
-
-                return (w, h, bgr);
+                    Marshal.Copy(bgr, y * w * 3, data.Scan0 + y * data.Stride, w * 3);
             }
             finally
             {
                 bitmap.UnlockBits(data);
             }
-        }
-    }
 
-    public byte[] CaptureJpeg(int maxWidth, int quality)
-    {
-        lock (_gate)
-        {
-            using var bitmap = CaptureBitmap(maxWidth);
             _jpegBuffer ??= new MemoryStream(256 * 1024);
             _jpegBuffer.SetLength(0);
-            var encoder = GetJpegEncoder();
+            _jpegEncoder ??= GetJpegEncoder();
             using var eps = new EncoderParameters(1);
             eps.Param[0] = new EncoderParameter(Encoder.Quality, (long)quality);
-            bitmap.Save(_jpegBuffer, encoder, eps);
-            return _jpegBuffer.ToArray();
+            bitmap.Save(_jpegBuffer, _jpegEncoder, eps);
+            return (_jpegBuffer.ToArray(), hash);
         }
     }
 
-    private Bitmap CaptureBitmap(int maxWidth)
+    /// <summary>
+    /// StretchBlt straight to the encode size (avoids full-res BitBlt + GDI+ rescale).
+    /// Reuses a compatible bitmap/DC and the BGR scratch buffer.
+    /// </summary>
+    private (int Width, int Height) CaptureScaled(int maxWidth, out byte[] bgr)
     {
         var (ox, oy, width, height) = GetVirtualScreenBounds();
         var scale = width > maxWidth ? (double)maxWidth / width : 1.0;
         var outW = Math.Max(2, (int)(width * scale)) & ~1;
         var outH = Math.Max(2, (int)(height * scale)) & ~1;
 
-        var screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        var memDc = NativeMethods.CreateCompatibleDC(screenDc);
-        var hBitmap = NativeMethods.CreateCompatibleBitmap(screenDc, width, height);
-        var old = NativeMethods.SelectObject(memDc, hBitmap);
+        EnsureScratch(outW, outH);
 
+        var screenDc = NativeMethods.GetDC(IntPtr.Zero);
         try
         {
-            NativeMethods.BitBlt(memDc, 0, 0, width, height, screenDc, ox, oy, NativeMethods.SRCCOPY);
-            using var full = Image.FromHbitmap(hBitmap);
-            if (scale < 1.0 || full.Width != outW || full.Height != outH)
-                return new Bitmap(full, outW, outH);
-            return new Bitmap(full);
+            NativeMethods.SetStretchBltMode(_memDc, NativeMethods.HALFTONE);
+            var ok = NativeMethods.StretchBlt(
+                _memDc, 0, 0, outW, outH,
+                screenDc, ox, oy, width, height,
+                NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT);
+            if (!ok)
+            {
+                // Fallback without CAPTUREBLT if the combination is rejected.
+                NativeMethods.StretchBlt(
+                    _memDc, 0, 0, outW, outH,
+                    screenDc, ox, oy, width, height,
+                    NativeMethods.SRCCOPY);
+            }
+
+            // 24bpp DIB rows are DWORD-aligned; pack into tightly packed BGR for the encoder.
+            var stride = (outW * 3 + 3) & ~3;
+            var dibBytes = stride * outH;
+            var packed = outW * outH * 3;
+            if (_bgr is null || _bgr.Length < Math.Max(dibBytes, packed))
+                _bgr = new byte[Math.Max(dibBytes, packed)];
+
+            var bi = new NativeMethods.BITMAPINFO
+            {
+                bmiHeader = new NativeMethods.BITMAPINFOHEADER
+                {
+                    biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+                    biWidth = outW,
+                    biHeight = -outH, // top-down
+                    biPlanes = 1,
+                    biBitCount = 24,
+                    biCompression = 0,
+                    biSizeImage = (uint)dibBytes,
+                },
+            };
+
+            var got = NativeMethods.GetDIBits(_memDc, _hBitmap, 0, (uint)outH, _bgr, ref bi, NativeMethods.DIB_RGB_COLORS);
+            if (got == 0)
+                throw new InvalidOperationException("GetDIBits failed during screen capture.");
+
+            if (stride != outW * 3)
+            {
+                // Compact padded rows in-place into packed BGR.
+                for (var y = 1; y < outH; y++)
+                    Buffer.BlockCopy(_bgr, y * stride, _bgr, y * outW * 3, outW * 3);
+            }
+
+            bgr = _bgr;
+            return (outW, outH);
         }
         finally
         {
-            NativeMethods.SelectObject(memDc, old);
-            NativeMethods.DeleteObject(hBitmap);
-            NativeMethods.DeleteDC(memDc);
             NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
+    }
+
+    private void EnsureScratch(int width, int height)
+    {
+        if (_memDc != IntPtr.Zero && _hBitmap != IntPtr.Zero && _bufW == width && _bufH == height)
+            return;
+
+        ReleaseScratch();
+
+        var screenDc = NativeMethods.GetDC(IntPtr.Zero);
+        try
+        {
+            _memDc = NativeMethods.CreateCompatibleDC(screenDc);
+            _hBitmap = NativeMethods.CreateCompatibleBitmap(screenDc, width, height);
+            _oldObj = NativeMethods.SelectObject(_memDc, _hBitmap);
+            _bufW = width;
+            _bufH = height;
+        }
+        finally
+        {
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    private void ReleaseScratch()
+    {
+        if (_memDc != IntPtr.Zero && _oldObj != IntPtr.Zero)
+            NativeMethods.SelectObject(_memDc, _oldObj);
+        if (_hBitmap != IntPtr.Zero)
+            NativeMethods.DeleteObject(_hBitmap);
+        if (_memDc != IntPtr.Zero)
+            NativeMethods.DeleteDC(_memDc);
+        _oldObj = IntPtr.Zero;
+        _hBitmap = IntPtr.Zero;
+        _memDc = IntPtr.Zero;
+        _bufW = 0;
+        _bufH = 0;
     }
 
     private static ImageCodecInfo GetJpegEncoder()
@@ -115,7 +196,31 @@ internal sealed class ScreenCapture : IDisposable
 
     public void Dispose()
     {
-        _jpegBuffer?.Dispose();
-        _jpegBuffer = null;
+        lock (_gate)
+        {
+            ReleaseScratch();
+            _jpegBuffer?.Dispose();
+            _jpegBuffer = null;
+            _bgr = null;
+        }
+    }
+}
+
+/// <summary>Cheap content fingerprint — samples the packed BGR region for skip-unchanged checks.</summary>
+internal static class FrameHash
+{
+    public static ulong Compute(byte[] data, int length)
+    {
+        length = Math.Clamp(length, 0, data.Length);
+        ulong h = 14695981039346656037UL;
+        var step = Math.Max(1, length / 8192);
+        for (var i = 0; i < length; i += step)
+        {
+            h ^= data[i];
+            h *= 1099511628211UL;
+        }
+
+        h ^= (ulong)length;
+        return h;
     }
 }

@@ -108,10 +108,12 @@ Client encodes with FFmpeg (`libvpx` / `libvpx-vp9` / `libaom-av1` via Sdcb.FFmp
 
 Typical LAN settings: ~1600px wide, ~8 FPS. Broker path: ~1280px, ~6 FPS.
 
+Capture/encode: Client uses **StretchBlt** straight to the encode size (not full-res BitBlt + GDI+ rescale), reuses capture buffers, **skips unchanged frames**, and **adapts FPS** when capture/encode overruns the budget (helps when Task Manager / high-motion UI keeps the desktop dirty).
+
 ## Privileges notes
 
 - `SendInput` may not control UAC-elevated windows on the Client PC.
-- Screen capture is GDI `BitBlt`.
+- Screen capture is GDI `StretchBlt` (scaled).
 
 
 ## Out of scope
