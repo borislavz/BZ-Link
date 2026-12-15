@@ -40,23 +40,29 @@ internal sealed class VideoEncoder : IDisposable
         width = Math.Max(2, width & ~1);
         height = Math.Max(2, height & ~1);
 
-        if (requested == ScreenCodec.Av1)
+        if (requested == ScreenCodec.Jpeg)
+            return new VideoEncoder(ScreenCodec.Jpeg, null, width, height);
+
+        try
         {
-            try { return CreateFfmpeg(ScreenCodec.Av1, "libaom-av1", width, height, fps); }
-            catch
+            return requested switch
+            {
+                ScreenCodec.Av1 => CreateFfmpeg(ScreenCodec.Av1, "libaom-av1", width, height, fps),
+                ScreenCodec.Vp9 => CreateFfmpeg(ScreenCodec.Vp9, "libvpx-vp9", width, height, fps),
+                _ => CreateFfmpeg(ScreenCodec.Vp8, "libvpx", width, height, fps),
+            };
+        }
+        catch
+        {
+            // Prefer a lighter video codec before JPEG if the requested one failed.
+            if (requested is ScreenCodec.Av1 or ScreenCodec.Vp9)
             {
                 try { return CreateFfmpeg(ScreenCodec.Vp8, "libvpx", width, height, fps); }
-                catch { return new VideoEncoder(ScreenCodec.Jpeg, null, width, height); }
+                catch { /* fall through */ }
             }
-        }
 
-        if (requested == ScreenCodec.Vp8)
-        {
-            try { return CreateFfmpeg(ScreenCodec.Vp8, "libvpx", width, height, fps); }
-            catch { return new VideoEncoder(ScreenCodec.Jpeg, null, width, height); }
+            return new VideoEncoder(ScreenCodec.Jpeg, null, width, height);
         }
-
-        return new VideoEncoder(ScreenCodec.Jpeg, null, width, height);
     }
 
     private static VideoEncoder CreateFfmpeg(ScreenCodec screenCodec, string encoderName, int width, int height, int fps)
@@ -71,7 +77,12 @@ internal sealed class VideoEncoder : IDisposable
             TimeBase = new AVRational(1, fps),
             Framerate = new AVRational(fps, 1),
             PixelFormat = AVPixelFormat.Yuv420p,
-            BitRate = screenCodec == ScreenCodec.Av1 ? 700_000 : 1_200_000,
+            BitRate = screenCodec switch
+            {
+                ScreenCodec.Av1 => 700_000,
+                ScreenCodec.Vp9 => 900_000,
+                _ => 1_200_000,
+            },
             GopSize = Math.Max(8, fps * 2),
             MaxBFrames = 0,
             ThreadCount = 2,
@@ -88,7 +99,7 @@ internal sealed class VideoEncoder : IDisposable
     public EncodedFrame EncodeBgr(byte[] bgr, int width, int height, bool forceKeyframe)
     {
         if (_enc is null || _sws is null || _packet is null)
-            throw new InvalidOperationException("JPEG fallback encoder has no VP8/AV1 context.");
+            throw new InvalidOperationException("JPEG fallback encoder has no video codec context.");
 
         width = Math.Max(2, width & ~1);
         height = Math.Max(2, height & ~1);

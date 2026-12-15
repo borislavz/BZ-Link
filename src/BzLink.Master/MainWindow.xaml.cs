@@ -168,9 +168,29 @@ public partial class MainWindow : Window
         {
             if (string.Equals(tag, "av1", StringComparison.OrdinalIgnoreCase))
                 return ScreenCodec.Av1;
+            if (string.Equals(tag, "vp9", StringComparison.OrdinalIgnoreCase))
+                return ScreenCodec.Vp9;
+            if (string.Equals(tag, "jpeg", StringComparison.OrdinalIgnoreCase))
+                return ScreenCodec.Jpeg;
         }
 
         return ScreenCodec.Vp8;
+    }
+
+    private async void CodecBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_connected || _session is null || !IsLoaded)
+            return;
+
+        var codec = SelectedCodec();
+        try
+        {
+            await _session.SendSetCodecAsync(codec);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Codec switch failed: {ex.Message}";
+        }
     }
 
     private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
@@ -193,7 +213,7 @@ public partial class MainWindow : Window
         ConnectButton.IsEnabled = idle;
         PairButton.IsEnabled = idle;
         CodeBox.IsEnabled = idle;
-        CodecBox.IsEnabled = idle;
+        CodecBox.IsEnabled = !connecting; // allow mid-session codec changes
         DisconnectButton.IsEnabled = _connected || connecting;
         RefreshButton.IsEnabled = idle;
     }

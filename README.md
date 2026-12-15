@@ -102,7 +102,9 @@ After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If y
 
 ## Screen codecs
 
-Master picks **VP8** (default) or **AV1** before connect. Client encodes with FFmpeg (`libvpx` / `libaom-av1` via Sdcb.FFmpeg). If the chosen encoder fails to load, Client falls back to **JPEG** automatically (not offered in the UI).
+Master picker: **VP8** (default), **VP9**, **AV1**, **JPEG**. Codec can be changed **during an active session** (Master sends `SetCodec`; Client recreates the encoder; Master decoder follows frame headers).
+
+Client encodes with FFmpeg (`libvpx` / `libvpx-vp9` / `libaom-av1` via Sdcb.FFmpeg). If a video encoder fails to load, Client falls back to **JPEG** (or VP8 when AV1/VP9 fail).
 
 Typical LAN settings: ~1600px wide, ~8 FPS. Broker path: ~1280px, ~6 FPS.
 

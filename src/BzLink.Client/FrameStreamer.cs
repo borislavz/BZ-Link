@@ -7,6 +7,7 @@ internal static class FrameStreamer
     public static async Task StreamAsync(
         ScreenCapture capture,
         ScreenCodec requestedCodec,
+        CodecSwitch codecSwitch,
         int desktopWidth,
         int desktopHeight,
         int maxWidth,
@@ -15,35 +16,52 @@ internal static class FrameStreamer
         CancellationToken ct)
     {
         var delay = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, fps));
-        using var encoder = VideoEncoder.Create(requestedCodec, EstimateEncodeWidth(capture, maxWidth), EstimateEncodeHeight(capture, maxWidth), fps);
-        var codec = encoder.ScreenCodecKind;
+        var encW = EstimateEncodeWidth(capture, maxWidth);
+        var encH = EstimateEncodeHeight(capture, maxWidth);
+        VideoEncoder encoder = VideoEncoder.Create(requestedCodec, encW, encH, fps);
         var first = true;
 
-        while (!ct.IsCancellationRequested)
+        try
         {
-            FrameMessage frame;
-            if (encoder.IsJpegFallback)
+            while (!ct.IsCancellationRequested)
             {
-                var jpeg = capture.CaptureJpeg(maxWidth, quality: 55);
-                frame = new FrameMessage(desktopWidth, desktopHeight, ScreenCodec.Jpeg, FrameFlags.Keyframe, jpeg);
-            }
-            else
-            {
-                var (w, h, bgr) = capture.CaptureBgr(maxWidth);
-                var encoded = encoder.EncodeBgr(bgr, w, h, forceKeyframe: first);
-                first = false;
-                if (encoded.Data.Length == 0)
+                if (codecSwitch.TryConsume(out var next) && next != encoder.ScreenCodecKind)
                 {
-                    await Task.Delay(delay, ct).ConfigureAwait(false);
-                    continue;
+                    encoder.Dispose();
+                    encoder = VideoEncoder.Create(next, encW, encH, fps);
+                    first = true;
+                    Console.WriteLine($"Codec switched to {encoder.ScreenCodecKind}.");
                 }
 
-                var flags = encoded.IsKeyframe ? FrameFlags.Keyframe : FrameFlags.None;
-                frame = new FrameMessage(desktopWidth, desktopHeight, codec, flags, encoded.Data);
-            }
+                FrameMessage frame;
+                var codec = encoder.ScreenCodecKind;
+                if (encoder.IsJpegFallback)
+                {
+                    var jpeg = capture.CaptureJpeg(maxWidth, quality: 55);
+                    frame = new FrameMessage(desktopWidth, desktopHeight, ScreenCodec.Jpeg, FrameFlags.Keyframe, jpeg);
+                }
+                else
+                {
+                    var (w, h, bgr) = capture.CaptureBgr(maxWidth);
+                    var encoded = encoder.EncodeBgr(bgr, w, h, forceKeyframe: first);
+                    first = false;
+                    if (encoded.Data.Length == 0)
+                    {
+                        await Task.Delay(delay, ct).ConfigureAwait(false);
+                        continue;
+                    }
 
-            await send(frame, ct).ConfigureAwait(false);
-            await Task.Delay(delay, ct).ConfigureAwait(false);
+                    var flags = encoded.IsKeyframe ? FrameFlags.Keyframe : FrameFlags.None;
+                    frame = new FrameMessage(desktopWidth, desktopHeight, codec, flags, encoded.Data);
+                }
+
+                await send(frame, ct).ConfigureAwait(false);
+                await Task.Delay(delay, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            encoder.Dispose();
         }
     }
 

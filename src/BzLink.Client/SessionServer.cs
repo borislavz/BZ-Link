@@ -88,10 +88,12 @@ internal sealed class SessionServer : IAsyncDisposable
             }
 
             var injector = new InputInjector(ox, oy, width, height);
-            var inputTask = ReadInputLoopAsync(stream, injector, sessionCts);
+            var codecSwitch = new CodecSwitch();
+            var inputTask = ReadInputLoopAsync(stream, injector, codecSwitch, sessionCts);
             var streamTask = FrameStreamer.StreamAsync(
                 _capture,
                 ack.Codec,
+                codecSwitch,
                 width,
                 height,
                 maxWidth: 1600,
@@ -118,7 +120,11 @@ internal sealed class SessionServer : IAsyncDisposable
         }
     }
 
-    private static async Task ReadInputLoopAsync(NetworkStream stream, InputInjector injector, CancellationTokenSource sessionCts)
+    private static async Task ReadInputLoopAsync(
+        NetworkStream stream,
+        InputInjector injector,
+        CodecSwitch codecSwitch,
+        CancellationTokenSource sessionCts)
     {
         var ct = sessionCts.Token;
         while (!ct.IsCancellationRequested)
@@ -154,6 +160,13 @@ internal sealed class SessionServer : IAsyncDisposable
                 {
                     var m = KeyEventMessage.Decode(msg.Value.Payload);
                     injector.Key(m.VirtualKey, m.IsDown);
+                    break;
+                }
+                case MessageType.SetCodec:
+                {
+                    var m = SetCodecMessage.Decode(msg.Value.Payload);
+                    codecSwitch.Request(m.Codec);
+                    Console.WriteLine($"Master requested codec {m.Codec}.");
                     break;
                 }
                 case MessageType.Disconnect:

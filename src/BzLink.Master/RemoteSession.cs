@@ -29,7 +29,7 @@ internal sealed class RemoteSession : IAsyncDisposable
     public ScreenCodec PreferredCodec
     {
         get => _preferredCodec;
-        set => _preferredCodec = value is ScreenCodec.Vp8 or ScreenCodec.Av1 ? value : ScreenCodec.Vp8;
+        set => _preferredCodec = NormalizeCodec(value);
     }
     public bool IsConnected =>
         _mode == Mode.Tcp ? _tcp?.Connected == true
@@ -198,6 +198,19 @@ internal sealed class RemoteSession : IAsyncDisposable
 
     public Task SendKeyAsync(ushort virtualKey, bool isDown) =>
         SendAsync(MessageType.KeyEvent, new KeyEventMessage(virtualKey, isDown).Encode());
+
+    public async Task SendSetCodecAsync(ScreenCodec codec)
+    {
+        codec = NormalizeCodec(codec);
+        _preferredCodec = codec;
+        await SendAsync(MessageType.SetCodec, new SetCodecMessage(codec).Encode()).ConfigureAwait(false);
+        StatusChanged?.Invoke($"Requested codec {codec}");
+    }
+
+    private static ScreenCodec NormalizeCodec(ScreenCodec value) =>
+        value is ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1
+            ? value
+            : ScreenCodec.Vp8;
 
     private async Task SendAsync(MessageType type, byte[] payload)
     {

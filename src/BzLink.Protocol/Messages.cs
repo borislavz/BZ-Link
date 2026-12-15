@@ -88,7 +88,7 @@ public readonly record struct FrameMessage(int Width, int Height, ScreenCodec Co
         if (data.Length >= 10)
         {
             var codecByte = data[8];
-            if (codecByte <= (byte)ScreenCodec.Av1)
+            if (codecByte <= (byte)ScreenCodec.Vp9)
             {
                 var width = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(0, 4));
                 var height = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4, 4));
@@ -182,4 +182,20 @@ public readonly record struct KeyEventMessage(ushort VirtualKey, bool IsDown)
 
     public static KeyEventMessage Decode(ReadOnlySpan<byte> data) =>
         new(BinaryPrimitives.ReadUInt16LittleEndian(data), data[2] != 0);
+}
+
+/// <summary>Master → Client: switch screen codec mid-session.</summary>
+public readonly record struct SetCodecMessage(ScreenCodec Codec)
+{
+    public byte[] Encode() => new[] { (byte)Codec };
+
+    public static SetCodecMessage Decode(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 1)
+            return new SetCodecMessage(ScreenCodec.Vp8);
+        var codec = (ScreenCodec)data[0];
+        return codec is ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1
+            ? new SetCodecMessage(codec)
+            : new SetCodecMessage(ScreenCodec.Vp8);
+    }
 }

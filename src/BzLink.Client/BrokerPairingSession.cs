@@ -106,10 +106,12 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
 
             StatusChanged?.Invoke($"Streaming with {ack.Codec}…");
             var injector = new InputInjector(ox, oy, width, height);
-            var inputTask = ReadInputLoopAsync(channel, injector, sessionCts);
+            var codecSwitch = new CodecSwitch();
+            var inputTask = ReadInputLoopAsync(channel, injector, codecSwitch, sessionCts, StatusChanged);
             var streamTask = FrameStreamer.StreamAsync(
                 _capture,
                 ack.Codec,
+                codecSwitch,
                 width,
                 height,
                 maxWidth: 1280,
@@ -139,7 +141,9 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
     private static async Task ReadInputLoopAsync(
         WebSocketChannel channel,
         InputInjector injector,
-        CancellationTokenSource sessionCts)
+        CodecSwitch codecSwitch,
+        CancellationTokenSource sessionCts,
+        Action<string>? statusChanged)
     {
         var ct = sessionCts.Token;
         while (!ct.IsCancellationRequested)
@@ -175,6 +179,13 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
                 {
                     var m = KeyEventMessage.Decode(msg.Value.Payload);
                     injector.Key(m.VirtualKey, m.IsDown);
+                    break;
+                }
+                case MessageType.SetCodec:
+                {
+                    var m = SetCodecMessage.Decode(msg.Value.Payload);
+                    codecSwitch.Request(m.Codec);
+                    statusChanged?.Invoke($"Switching codec to {m.Codec}…");
                     break;
                 }
                 case MessageType.Disconnect:

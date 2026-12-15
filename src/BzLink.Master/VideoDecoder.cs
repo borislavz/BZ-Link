@@ -32,7 +32,12 @@ internal sealed class VideoDecoder : IDisposable
         if (codec == ScreenCodec.Jpeg)
             return;
 
-        var id = codec == ScreenCodec.Av1 ? AVCodecID.Av1 : AVCodecID.Vp8;
+        var id = codec switch
+        {
+            ScreenCodec.Av1 => AVCodecID.Av1,
+            ScreenCodec.Vp9 => AVCodecID.Vp9,
+            _ => AVCodecID.Vp8,
+        };
         var c = Sdcb.FFmpeg.Codecs.Codec.FindDecoderById(id);
         _dec = new CodecContext(c);
         _dec.Open(c);
