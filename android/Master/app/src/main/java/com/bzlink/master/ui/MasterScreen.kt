@@ -11,13 +11,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material3.Button
@@ -46,6 +49,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bzlink.master.BuildConfig
@@ -56,6 +60,9 @@ private val Panel = Color(0xFF111214)
 private val Accent = Color(0xFF4EA1FF)
 private val Fg = Color(0xFFE8E8E8)
 private val Muted = Color(0xFF9AA0A6)
+
+/** Past vertical mid so the code field clears a top punch-hole / front camera. */
+private val CodeBandOffsetY = 56.dp
 
 @Composable
 fun MasterApp(viewModel: SessionViewModel) {
@@ -117,47 +124,7 @@ fun MasterScreen(
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.weight(1f))
-            if (!state.connected) {
-                BasicTextField(
-                    value = state.code,
-                    onValueChange = onCodeChanged,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = Fg,
-                        fontSize = 15.sp,
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    cursorBrush = SolidColor(Accent),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.NumberPassword,
-                        imeAction = ImeAction.Go,
-                    ),
-                    keyboardActions = KeyboardActions(onGo = { onConnect() }),
-                    modifier = Modifier
-                        .width(72.dp)
-                        .heightIn(max = 36.dp)
-                        .background(Panel)
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    decorationBox = { inner ->
-                        if (state.code.isEmpty()) {
-                            Text("Code", color = Muted, fontSize = 12.sp)
-                        }
-                        inner()
-                    },
-                )
-                Button(
-                    onClick = onConnect,
-                    enabled = !state.connecting && state.code.length == 4,
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.heightIn(max = 36.dp),
-                ) {
-                    Text(
-                        text = if (state.connecting) "…" else "Connect",
-                        fontSize = 13.sp,
-                    )
-                }
-            } else {
+            if (state.connected) {
                 IconButton(onClick = onToggleKeyboard) {
                     Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)
                 }
@@ -216,12 +183,10 @@ fun MasterScreen(
                     onWheel = onWheel,
                     modifier = Modifier.fillMaxSize(),
                 )
-                // Hidden field so IME delivers key events while keyboard toggle is on.
                 if (state.showKeyboard) {
                     BasicTextField(
                         value = "",
                         onValueChange = { text ->
-                            // Soft keyboard character path: synthesize key downs for typed chars.
                             text.forEach { ch ->
                                 val code = charToAndroidKeyCode(ch)
                                 if (code != null) {
@@ -238,21 +203,82 @@ fun MasterScreen(
                     )
                 }
             } else {
-                Column(
+                // Hint above the mid band.
+                Text(
+                    text = "Enter Client 4-digit code",
+                    color = Muted,
+                    fontSize = 13.sp,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.Start,
+                        .align(Alignment.Center)
+                        .offset(y = CodeBandOffsetY - 48.dp),
+                )
+
+                // Code field: horizontally centered, slightly past vertical middle (below notch).
+                BasicTextField(
+                    value = state.code,
+                    onValueChange = onCodeChanged,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = Fg,
+                        fontSize = 22.sp,
+                        fontFamily = FontFamily.Monospace,
+                        textAlign = TextAlign.Center,
+                    ),
+                    cursorBrush = SolidColor(Accent),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(onGo = { onConnect() }),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset(y = CodeBandOffsetY)
+                        .width(120.dp)
+                        .background(Bg, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.Center) {
+                            if (state.code.isEmpty()) {
+                                Text("Code", color = Muted, fontSize = 16.sp)
+                            }
+                            inner()
+                        }
+                    },
+                )
+
+                // Square Enter / return button pinned to the far right on the same band.
+                Button(
+                    onClick = onConnect,
+                    enabled = !state.connecting && state.code.length == 4,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .offset(y = CodeBandOffsetY)
+                        .padding(end = 12.dp)
+                        .size(52.dp),
                 ) {
-                    Text(
-                        "Internet: enter Client's 4-digit code → Connect",
-                        color = Muted,
-                        fontSize = 14.sp,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text("Broker: wss://bz-link.fly.dev/ws", color = Muted, fontSize = 12.sp)
+                    if (state.connecting) {
+                        Text("…", color = Fg, fontSize = 18.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
+                            contentDescription = "Connect",
+                            tint = Fg,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
                 }
+
+                Text(
+                    text = "Broker: wss://bz-link.fly.dev/ws",
+                    color = Muted.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 28.dp),
+                )
             }
 
             Text(

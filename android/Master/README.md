@@ -45,7 +45,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 ## Use
 
 1. On the remote PC, run **BzLink.Client** and note the **4-digit** code.
-2. Open **BZ Link Master** on Android, enter the code, tap **Connect**.
+2. Open **BZ Link Master** on Android, enter the code, tap the **Enter** button (far right).
 3. Virtual cursor starts centered. Finger drag moves it **relatively** (never jumps under the finger). Tap anywhere = left click at the cursor; long-press = right click at the cursor. Free drag never holds a mouse button. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom. Keyboard icon opens the soft keyboard for typing.
 4. **Disconnect** sends a clean `Disconnect` and closes the WebSocket.
 
