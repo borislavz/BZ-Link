@@ -104,9 +104,9 @@ After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If y
 
 Master picker: **VP8** (default), **VP9**, **AV1**, **JPEG**. Codec can be changed **during an active session** (Master sends `SetCodec`; Client recreates the encoder; Master decoder follows frame headers).
 
-Client encodes with FFmpeg (`libvpx` / `libvpx-vp9` / `libaom-av1` via Sdcb.FFmpeg). If a video encoder fails to load, Client falls back to **JPEG** (or VP8 when AV1/VP9 fail).
+Client encodes with FFmpeg (`libvpx` / `libvpx-vp9` / `libaom-av1` via Sdcb.FFmpeg) using **realtime** presets (AV1 `usage=realtime`, VP8/VP9 `deadline=realtime`, high `cpu-used`, row-mt/tiles, low-delay). Prefer usable live FPS over quality: AV1 caps ~960px / 5 FPS / ~400 kbps; VP9 ~1280px / 6 FPS / ~550 kbps. If AV1/VP9 still overruns the frame budget, Client **auto-falls back to VP8**. Encoder init failure also falls back to VP8, then JPEG.
 
-Typical LAN settings: ~1600px wide, ~8 FPS. Broker path: ~1280px, ~6 FPS.
+Typical LAN settings (VP8): ~1600px wide, ~8 FPS. Broker path: ~1280px, ~6 FPS.
 
 Capture/encode: Client uses **StretchBlt** straight to the encode size (not full-res BitBlt + GDI+ rescale), reuses capture buffers, **skips unchanged frames**, and **adapts FPS** when capture/encode overruns the budget (helps when Task Manager / high-motion UI keeps the desktop dirty).
 

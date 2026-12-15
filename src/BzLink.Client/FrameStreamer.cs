@@ -16,16 +16,22 @@ internal static class FrameStreamer
         Func<FrameMessage, CancellationToken, Task> send,
         CancellationToken ct)
     {
-        var targetFps = Math.Max(1, fps);
-        var minFps = Math.Max(2, fps / 3);
-        var encW = EstimateEncodeWidth(capture, maxWidth);
-        var encH = EstimateEncodeHeight(capture, maxWidth);
-        VideoEncoder encoder = VideoEncoder.Create(requestedCodec, encW, encH, fps);
+        var activeCodec = requestedCodec;
+        var activeMaxWidth = VideoEncoder.MaxWidthFor(activeCodec, maxWidth);
+        var activeFps = VideoEncoder.FpsFor(activeCodec, fps);
+        var targetFps = Math.Max(1, activeFps);
+        var minFps = Math.Max(2, activeFps / 3);
+        var encW = EstimateEncodeWidth(capture, activeMaxWidth);
+        var encH = EstimateEncodeHeight(capture, activeMaxWidth);
+        VideoEncoder encoder = VideoEncoder.Create(activeCodec, encW, encH, activeFps);
+        activeCodec = encoder.ScreenCodecKind; // may have fallen back at create time
         var first = true;
         ulong lastHash = 0;
         var haveHash = false;
         var sw = new Stopwatch();
+        var encodeSw = new Stopwatch();
         var unchangedSkips = 0;
+        var slowStreak = 0;
 
         try
         {
@@ -35,11 +41,10 @@ internal static class FrameStreamer
 
                 if (codecSwitch.TryConsume(out var next) && next != encoder.ScreenCodecKind)
                 {
-                    encoder.Dispose();
-                    encoder = VideoEncoder.Create(next, encW, encH, fps);
-                    first = true;
-                    haveHash = false;
-                    Console.WriteLine($"Codec switched to {encoder.ScreenCodecKind}.");
+                    RecreateEncoder(ref encoder, ref activeCodec, ref activeMaxWidth, ref activeFps,
+                        ref targetFps, ref minFps, ref encW, ref encH, capture, next, maxWidth, fps,
+                        ref first, ref haveHash, ref slowStreak);
+                    Console.WriteLine($"Codec switched to {encoder.ScreenCodecKind} ({encW}x{encH}).");
                 }
 
                 FrameMessage? frame = null;
@@ -47,7 +52,7 @@ internal static class FrameStreamer
 
                 if (encoder.IsJpegFallback)
                 {
-                    var (jpeg, hash) = capture.CaptureJpeg(maxWidth, quality: 55);
+                    var (jpeg, hash) = capture.CaptureJpeg(activeMaxWidth, quality: 50);
                     if (!first && haveHash && hash == lastHash)
                     {
                         unchangedSkips++;
@@ -63,20 +68,43 @@ internal static class FrameStreamer
                 }
                 else
                 {
-                    var (w, h, bgr, hash) = capture.CaptureBgr(maxWidth);
+                    var (w, h, bgr, hash) = capture.CaptureBgr(activeMaxWidth);
                     if (!first && haveHash && hash == lastHash)
                     {
                         unchangedSkips++;
+                        slowStreak = Math.Max(0, slowStreak - 1);
                     }
                     else
                     {
-                        // Force a keyframe after a long skip so Master can recover if needed.
                         var forceKey = first || unchangedSkips >= targetFps * 2;
+                        encodeSw.Restart();
                         var encoded = encoder.EncodeBgr(bgr, w, h, forceKeyframe: forceKey);
+                        var encodeMs = encodeSw.Elapsed.TotalMilliseconds;
                         first = false;
                         lastHash = hash;
                         haveHash = true;
                         unchangedSkips = 0;
+
+                        // Auto-fallback: AV1/VP9 still too slow for live share → VP8.
+                        var budgetMs = 1000.0 / Math.Max(1, targetFps);
+                        if (codec is ScreenCodec.Av1 or ScreenCodec.Vp9 && encodeMs > budgetMs * 1.6)
+                        {
+                            slowStreak++;
+                            if (slowStreak >= 3)
+                            {
+                                Console.WriteLine($"{codec} encode ~{encodeMs:F0}ms — falling back to VP8 for usable FPS.");
+                                RecreateEncoder(ref encoder, ref activeCodec, ref activeMaxWidth, ref activeFps,
+                                    ref targetFps, ref minFps, ref encW, ref encH, capture, ScreenCodec.Vp8, maxWidth, fps,
+                                    ref first, ref haveHash, ref slowStreak);
+                                // Drop this expensive frame; next loop uses VP8.
+                                await PaceAsync(sw, targetFps, ct).ConfigureAwait(false);
+                                continue;
+                            }
+                        }
+                        else
+                        {
+                            slowStreak = 0;
+                        }
 
                         if (encoded.Data.Length > 0)
                         {
@@ -89,16 +117,15 @@ internal static class FrameStreamer
                 if (frame is not null)
                     await send(frame.Value, ct).ConfigureAwait(false);
 
-                // Deadline pacing: only sleep remaining budget; shed FPS when capture/encode runs long
-                // (Task Manager / high-motion desktops make BitBlt+encode blow the fixed delay).
+                // Deadline pacing + shed FPS when capture/encode overruns the budget.
                 var elapsed = sw.Elapsed;
-                var budgetMs = 1000.0 / Math.Max(1, targetFps);
-                if (elapsed.TotalMilliseconds > budgetMs * 1.25)
+                var frameBudgetMs = 1000.0 / Math.Max(1, targetFps);
+                if (elapsed.TotalMilliseconds > frameBudgetMs * 1.25)
                     targetFps = Math.Max(minFps, targetFps - 1);
-                else if (elapsed.TotalMilliseconds < budgetMs * 0.45 && unchangedSkips == 0)
-                    targetFps = Math.Min(fps, targetFps + 1);
+                else if (elapsed.TotalMilliseconds < frameBudgetMs * 0.45 && unchangedSkips == 0)
+                    targetFps = Math.Min(activeFps, targetFps + 1);
 
-                var remaining = TimeSpan.FromMilliseconds(budgetMs) - elapsed;
+                var remaining = TimeSpan.FromMilliseconds(frameBudgetMs) - elapsed;
                 if (remaining > TimeSpan.FromMilliseconds(2))
                     await Task.Delay(remaining, ct).ConfigureAwait(false);
             }
@@ -107,6 +134,46 @@ internal static class FrameStreamer
         {
             encoder.Dispose();
         }
+    }
+
+    private static void RecreateEncoder(
+        ref VideoEncoder encoder,
+        ref ScreenCodec activeCodec,
+        ref int activeMaxWidth,
+        ref int activeFps,
+        ref int targetFps,
+        ref int minFps,
+        ref int encW,
+        ref int encH,
+        ScreenCapture capture,
+        ScreenCodec next,
+        int maxWidth,
+        int fps,
+        ref bool first,
+        ref bool haveHash,
+        ref int slowStreak)
+    {
+        encoder.Dispose();
+        activeCodec = next;
+        activeMaxWidth = VideoEncoder.MaxWidthFor(activeCodec, maxWidth);
+        activeFps = VideoEncoder.FpsFor(activeCodec, fps);
+        targetFps = Math.Max(1, activeFps);
+        minFps = Math.Max(2, activeFps / 3);
+        encW = EstimateEncodeWidth(capture, activeMaxWidth);
+        encH = EstimateEncodeHeight(capture, activeMaxWidth);
+        encoder = VideoEncoder.Create(activeCodec, encW, encH, activeFps);
+        activeCodec = encoder.ScreenCodecKind;
+        first = true;
+        haveHash = false;
+        slowStreak = 0;
+    }
+
+    private static async Task PaceAsync(Stopwatch sw, int targetFps, CancellationToken ct)
+    {
+        var budget = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, targetFps));
+        var remaining = budget - sw.Elapsed;
+        if (remaining > TimeSpan.FromMilliseconds(2))
+            await Task.Delay(remaining, ct).ConfigureAwait(false);
     }
 
     private static int EstimateEncodeWidth(ScreenCapture capture, int maxWidth)
