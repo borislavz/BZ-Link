@@ -8,10 +8,22 @@ Simplified TeamViewer-style remote desktop for **Windows**.
 | **BzLink.Master** | Controller UI. Enter code to connect over the internet (broker relay), or use LAN discovery / direct IP. |
 | **BzLink.Broker** | Minimal Fly.io WebSocket relay for pairing + media when NAT blocks direct LAN. |
 
+## Deploy Client to a remote PC (Google Drive)
+
+For an inexperienced helper when you can use their Gmail / Google Drive:
+
+1. Upload **`BzLink.Client.exe`** to **their** Google Drive (from [publish](#build--publish-apps) or your build folder). If Drive blocks `.exe`, zip it first and upload the zip.
+2. Right-click the file → **Share** → **Anyone with the link** → **Viewer** → copy the link.
+3. They open the link in **Chrome** → **Download**.
+4. They run `BzLink.Client.exe`. If Windows SmartScreen appears: **More info** → **Run anyway**.
+5. Allow the **firewall / UAC** prompt when asked (needed so Master can reach the Client).
+6. Read the **4-digit code** under **CONNECTION CODE** / **КОД ЗА ВРЪЗКА**.
+7. On your PC, run **`BzLink.Master.exe`**, enter that code, click **Connect code**.
+
 ## Pairing over the internet (recommended)
 
 1. Deploy the broker (see below) so `wss://bz-link.fly.dev/ws` is live — or point both apps at your broker with `--broker` / `BZLINK_BROKER`.
-2. On the **remote PC**, run `BzLink.Client.exe`. Accept UAC if prompted for firewall. Note the **4-digit code** (labeled **КОД ЗА ВРЪЗКА**).
+2. Get Client onto the remote PC (see [Deploy Client…](#deploy-client-to-a-remote-pc-google-drive) or copy the exe another way). Run `BzLink.Client.exe`. Accept UAC if prompted for firewall. Note the **4-digit code** (labeled **CONNECTION CODE** / **КОД ЗА ВРЪЗКА**).
 3. Tell the Master user the code.
 4. On the **controller PC**, run `BzLink.Master.exe`, type the code, click **Connect code**.
 5. Screen + mouse/keyboard run through the broker WebSocket relay (works across NATs; no Tailscale required).
