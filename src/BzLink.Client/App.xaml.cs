@@ -54,7 +54,7 @@ public partial class App : Application
                 """
                 BZ Link Client
 
-                Launch with no args for session UI (6-digit pairing + LAN).
+                Launch with no args for session UI (4-digit pairing + LAN).
 
                   --broker <ws-url>   Broker WebSocket URL
                   --port <n>          LAN session TCP port (default 19500)

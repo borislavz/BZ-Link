@@ -19,7 +19,7 @@
         <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,8">
             <TextBlock Text="BZ Link" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0"/>
             <TextBox x:Name="CodeBox" Width="100" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
-                     MaxLength="6" ToolTip="6-digit pairing code from Client" FontFamily="Consolas" FontSize="16"/>
+                     MaxLength="4" ToolTip="4-digit pairing code from Client" FontFamily="Consolas" FontSize="16"/>
             <ComboBox x:Name="CodecBox" Width="90" Height="30" Margin="0,0,8,0" SelectedIndex="0"
                       ToolTip="Screen codec (VP8 default)">
                 <ComboBoxItem Content="VP8" Tag="vp8"/>
@@ -41,7 +41,7 @@
         </DockPanel>
 
         <TextBlock Grid.Row="1" Margin="0,0,0,8" FontSize="11" Opacity="0.65" TextWrapping="Wrap"
-                   Text="Internet: enter Client's 6-digit code → Connect code (broker relay). Same LAN: Refresh / Connect LAN still works."/>
+                   Text="Internet: enter Client's 4-digit code → Connect code (broker relay). Same LAN: Refresh / Connect LAN still works."/>
 
         <Grid x:Name="ContentGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>
@@ -76,7 +76,7 @@
         </Grid>
 
         <TextBlock x:Name="StatusText" Grid.Row="3" Margin="0,10,0,0"
-                   Text="Ready. Pair with a 6-digit code, or use LAN Connect."
+                   Text="Ready. Pair with a 4-digit code, or use LAN Connect."
                    TextWrapping="Wrap" Opacity="0.85"/>
     </Grid>
 </Window>

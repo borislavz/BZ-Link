@@ -67,8 +67,8 @@ internal sealed class RemoteSession : IAsyncDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
 
         code = code.Trim();
-        if (code.Length != 6 || !code.All(char.IsDigit))
-            throw new InvalidOperationException("Enter a 6-digit pairing code.");
+        if (code.Length != 4 || !code.All(char.IsDigit))
+            throw new InvalidOperationException("Enter a 4-digit pairing code.");
 
         StatusChanged?.Invoke($"Connecting to broker…");
         _ws = new ClientWebSocket();

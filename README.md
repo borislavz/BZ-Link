@@ -4,14 +4,14 @@ Simplified TeamViewer-style remote desktop for **Windows**.
 
 | App | Role |
 |---|---|
-| **BzLink.Client** | Session UI on the remote PC. Shows a **6-digit pairing code**, streams screen, accepts mouse/keyboard. Also listens on LAN. |
+| **BzLink.Client** | Session UI on the remote PC. Shows a **4-digit pairing code**, streams screen, accepts mouse/keyboard. Also listens on LAN. |
 | **BzLink.Master** | Controller UI. Enter code to connect over the internet (broker relay), or use LAN discovery / direct IP. |
 | **BzLink.Broker** | Minimal Fly.io WebSocket relay for pairing + media when NAT blocks direct LAN. |
 
 ## Pairing over the internet (recommended)
 
 1. Deploy the broker (see below) so `wss://bz-link.fly.dev/ws` is live — or point both apps at your broker with `--broker` / `BZLINK_BROKER`.
-2. On the **remote PC**, run `BzLink.Client.exe`. Accept UAC if prompted for firewall. Note the **6-digit code**.
+2. On the **remote PC**, run `BzLink.Client.exe`. Accept UAC if prompted for firewall. Note the **4-digit code** (labeled **КОД ЗА ВРЪЗКА**).
 3. Tell the Master user the code.
 4. On the **controller PC**, run `BzLink.Master.exe`, type the code, click **Connect code**.
 5. Screen + mouse/keyboard run through the broker WebSocket relay (works across NATs; no Tailscale required).
@@ -90,8 +90,8 @@ After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If y
 ### How the broker works
 
 1. Client opens WebSocket `/ws`, sends `{"role":"client","machineName":"…"}`.
-2. Broker replies with `{"type":"code","code":"123456"}` (valid ~15 minutes until paired).
-3. Master opens `/ws`, sends `{"role":"master","code":"123456"}`.
+2. Broker replies with `{"type":"code","code":"1234"}` (valid ~15 minutes until paired).
+3. Master opens `/ws`, sends `{"role":"master","code":"1234"}`.
 4. Broker pairs both sides and **relays binary session frames** (screen JPEG + input) end-to-end.
 5. Existing framed protocol (Hello / Frame / Mouse / Key / Disconnect) runs unchanged over the relay.
 

@@ -73,7 +73,7 @@ public partial class MainWindow : Window
 
     private void CopyButton_Click(object sender, RoutedEventArgs e)
     {
-        if (CodeText.Text.Length == 6 && CodeText.Text.All(char.IsDigit))
+        if (CodeText.Text.Length == 4 && CodeText.Text.All(char.IsDigit))
             Clipboard.SetText(CodeText.Text);
     }
 

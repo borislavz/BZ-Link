@@ -106,9 +106,9 @@ internal sealed class SessionHub
     {
         CleanupExpired();
         code = (code ?? "").Trim();
-        if (code.Length != 6 || !code.All(char.IsDigit))
+        if (code.Length != 4 || !code.All(char.IsDigit))
         {
-            await SendEventAsync(socket, new BrokerEvent { Type = "error", Message = "Enter a 6-digit code." }, ct)
+            await SendEventAsync(socket, new BrokerEvent { Type = "error", Message = "Enter a 4-digit code." }, ct)
                 .ConfigureAwait(false);
             await CloseAsync(socket, "bad code").ConfigureAwait(false);
             return;
@@ -218,7 +218,7 @@ internal sealed class SessionHub
     {
         for (var attempt = 0; attempt < 64; attempt++)
         {
-            var code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            var code = RandomNumberGenerator.GetInt32(1000, 10000).ToString();
             if (!_rooms.ContainsKey(code))
                 return code;
         }
