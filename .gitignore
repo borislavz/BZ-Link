@@ -25,3 +25,6 @@ publish/
 /BzLink.Client.exe
 /BzLink.Master.exe
 
+
+probe_*.webm
+
