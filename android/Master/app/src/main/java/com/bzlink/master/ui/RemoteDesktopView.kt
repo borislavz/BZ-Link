@@ -11,6 +11,7 @@ import android.graphics.PointF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -36,6 +37,7 @@ import kotlin.math.min
  * - 1 finger tap = left click
  * - 1 finger long-press (~450ms) = right click
  * - 1 finger drag past slop = left-button press-drag-release
+ * - While zoomed: finger near viewport edge auto-pans toward off-screen content
  * - 2 fingers: pinch zoom / pan when zoomed; wheel at fit scale
  * - Double-tap: reset zoom
  *
@@ -105,6 +107,8 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     private var fingerMode = FingerMode.Idle
     private var downX = 0f
     private var downY = 0f
+    private var lastFingerX = 0f
+    private var lastFingerY = 0f
     private var lastRemote: Pair<Int, Int>? = null
     private var lastCentroid: PointF? = null
     private var lastScrollY = 0f
@@ -112,10 +116,18 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     private var lastFocusX = 0f
     private var lastFocusY = 0f
     private var suppressNextUpClick = false
+    private var edgePanRunning = false
+    private var lastEdgePanFrameNs = 0L
 
+    private val density = resources.displayMetrics.density
+    private val edgeMarginPx = EDGE_MARGIN_DP * density
+    private val edgeMaxSpeedPxPerSec = EDGE_MAX_SPEED_DP_PER_SEC * density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val handler = Handler(Looper.getMainLooper())
     private val longPressRunnable = Runnable { onLongPressFired() }
+    private val edgePanCallback = Choreographer.FrameCallback { frameTimeNs ->
+        onEdgePanFrame(frameTimeNs)
+    }
 
     private val drawMatrix = Matrix()
     private val baseMatrix = Matrix()
@@ -283,13 +295,17 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                 fingerMode = FingerMode.Pending
                 downX = event.x
                 downY = event.y
+                lastFingerX = event.x
+                lastFingerY = event.y
                 lastScrollY = event.y
                 updatePointer(event.x, event.y, moveRemote = true)
                 scheduleLongPress()
+                startEdgePanLoop()
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 cancelFingerForMultiTouch()
                 multiTouch = true
+                stopEdgePanLoop()
                 if (event.pointerCount >= 2) {
                     lastCentroid = centroid(event)
                     lastScrollY = lastCentroid!!.y
@@ -299,6 +315,7 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                 if (event.pointerCount >= 2 || scaleDetector.isInProgress) {
                     cancelFingerForMultiTouch()
                     multiTouch = true
+                    stopEdgePanLoop()
                     val c = centroid(event)
                     val prev = lastCentroid
                     if (prev != null && !scaleDetector.isInProgress) {
@@ -325,6 +342,8 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                     }
                     lastCentroid = c
                 } else if (!multiTouch) {
+                    lastFingerX = event.x
+                    lastFingerY = event.y
                     when (fingerMode) {
                         FingerMode.Pending -> {
                             updatePointer(event.x, event.y, moveRemote = true)
@@ -333,14 +352,13 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                                 cancelLongPressTimer()
                                 beginLeftDrag(event.x, event.y)
                             }
+                            startEdgePanLoop()
                         }
-                        FingerMode.DraggingLeft -> {
+                        FingerMode.DraggingLeft, FingerMode.DidRightClick -> {
                             updatePointer(event.x, event.y, moveRemote = true)
+                            startEdgePanLoop()
                         }
-                        FingerMode.DidRightClick -> {
-                            updatePointer(event.x, event.y, moveRemote = true)
-                        }
-                        else -> Unit
+                        else -> stopEdgePanLoop()
                     }
                 }
             }
@@ -363,6 +381,7 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 cancelLongPressTimer()
+                stopEdgePanLoop()
                 when (fingerMode) {
                     FingerMode.Pending -> {
                         if (!suppressNextUpClick && event.actionMasked == MotionEvent.ACTION_UP) {
@@ -383,6 +402,73 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
             }
         }
         return true
+    }
+
+    private fun startEdgePanLoop() {
+        if (scale <= 1f || multiTouch) {
+            stopEdgePanLoop()
+            return
+        }
+        if (fingerMode != FingerMode.Pending &&
+            fingerMode != FingerMode.DraggingLeft &&
+            fingerMode != FingerMode.DidRightClick
+        ) {
+            stopEdgePanLoop()
+            return
+        }
+        if (edgePanRunning) return
+        edgePanRunning = true
+        lastEdgePanFrameNs = 0L
+        Choreographer.getInstance().postFrameCallback(edgePanCallback)
+    }
+
+    private fun stopEdgePanLoop() {
+        if (!edgePanRunning) return
+        edgePanRunning = false
+        lastEdgePanFrameNs = 0L
+        Choreographer.getInstance().removeFrameCallback(edgePanCallback)
+    }
+
+    private fun onEdgePanFrame(frameTimeNs: Long) {
+        if (!edgePanRunning) return
+        if (scale <= 1f || multiTouch ||
+            fingerMode == FingerMode.Idle ||
+            fingerMode == FingerMode.Cancelled
+        ) {
+            stopEdgePanLoop()
+            return
+        }
+
+        val prevNs = lastEdgePanFrameNs
+        lastEdgePanFrameNs = frameTimeNs
+        if (prevNs != 0L) {
+            val dtSec = ((frameTimeNs - prevNs).coerceAtMost(50_000_000L)).toFloat() / 1_000_000_000f
+            val pushX = edgePush(lastFingerX, width.toFloat(), edgeMarginPx)
+            val pushY = edgePush(lastFingerY, height.toFloat(), edgeMarginPx)
+            if (pushX != 0f || pushY != 0f) {
+                // Finger at right/bottom edge → reveal content in that direction (pan opposite).
+                translateX -= pushX * edgeMaxSpeedPxPerSec * dtSec
+                translateY -= pushY * edgeMaxSpeedPxPerSec * dtSec
+                clampTranslation()
+                applyTransform()
+                // Finger stays put; remapped remote point moves with the panned content.
+                updatePointer(lastFingerX, lastFingerY, moveRemote = true)
+            }
+        }
+
+        if (edgePanRunning) {
+            Choreographer.getInstance().postFrameCallback(edgePanCallback)
+        }
+    }
+
+    /** -1..0 near left/top, 0..+1 near right/bottom, 0 otherwise. */
+    private fun edgePush(pos: Float, size: Float, margin: Float): Float {
+        if (size <= margin * 2f || margin <= 0f) return 0f
+        return when {
+            pos < margin -> -((margin - pos) / margin).coerceIn(0f, 1f)
+            pos > size - margin -> ((pos - (size - margin)) / margin).coerceIn(0f, 1f)
+            else -> 0f
+        }
     }
 
     private fun scheduleLongPress() {
@@ -424,6 +510,7 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
 
     private fun cancelFingerForMultiTouch() {
         cancelLongPressTimer()
+        stopEdgePanLoop()
         when (fingerMode) {
             FingerMode.DraggingLeft -> {
                 lastRemote?.let {
@@ -437,6 +524,8 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     }
 
     private fun updatePointer(x: Float, y: Float, moveRemote: Boolean): Pair<Int, Int>? {
+        lastFingerX = x
+        lastFingerY = y
         cursorView.showAt(x, y)
         val content = toContent(x, y)
         val remote = mapPoint(content.x, content.y)
@@ -480,6 +569,8 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
         private const val MAX_SCALE = 5f
         private const val LONG_PRESS_MS = 450L
         private const val CURSOR_HIDE_DELAY_MS = 900L
+        private const val EDGE_MARGIN_DP = 56f
+        private const val EDGE_MAX_SPEED_DP_PER_SEC = 900f
     }
 }
 
