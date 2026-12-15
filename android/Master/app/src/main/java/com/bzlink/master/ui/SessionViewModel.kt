@@ -82,31 +82,6 @@ class SessionViewModel(
         _ui.value = _ui.value.copy(showKeyboard = !_ui.value.showKeyboard)
     }
 
-    fun mapToRemote(viewX: Float, viewY: Float, viewW: Float, viewH: Float): Pair<Int, Int>? {
-        val s = session ?: return null
-        val state = _ui.value
-        val frame = state.frame ?: return null
-        if (!state.connected || viewW <= 0f || viewH <= 0f) return null
-        val srcW = frame.width.toFloat()
-        val srcH = frame.height.toFloat()
-        if (srcW <= 0f || srcH <= 0f) return null
-
-        val scale = minOf(viewW / srcW, viewH / srcH)
-        val drawW = srcW * scale
-        val drawH = srcH * scale
-        val offsetX = (viewW - drawW) / 2f
-        val offsetY = (viewH - drawH) / 2f
-        val localX = (viewX - offsetX) / scale
-        val localY = (viewY - offsetY) / scale
-        if (localX < 0f || localY < 0f || localX > srcW || localY > srcH) return null
-
-        var x = (localX / srcW * s.screenWidth).toInt()
-        var y = (localY / srcH * s.screenHeight).toInt()
-        x = x.coerceIn(0, (s.screenWidth - 1).coerceAtLeast(0))
-        y = y.coerceIn(0, (s.screenHeight - 1).coerceAtLeast(0))
-        return x to y
-    }
-
     fun sendMouseMove(x: Int, y: Int) {
         viewModelScope.launch { session?.sendMouseMove(x, y) }
     }

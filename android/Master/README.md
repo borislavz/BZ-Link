@@ -46,7 +46,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 1. On the remote PC, run **BzLink.Client** and note the **4-digit** code.
 2. Open **BZ Link Master** on Android, enter the code, tap **Connect**.
-3. Local cursor follows your finger. Tap = left click; free move = cursor only (no mouse button — won’t select text); long-press then release = right click; long-press then move = left-button drag. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom. Keyboard icon opens the soft keyboard for typing.
+3. Virtual cursor starts centered. Finger drag moves it **relatively** (never jumps under the finger). Tap anywhere = left click at the cursor; long-press = right click at the cursor. Free drag never holds a mouse button. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom. Keyboard icon opens the soft keyboard for typing.
 4. **Disconnect** sends a clean `Disconnect` and closes the WebSocket.
 
 Override broker URL at build time by editing `DEFAULT_BROKER_WS` in `app/build.gradle.kts` (or set the constant used by `RemoteSession`).

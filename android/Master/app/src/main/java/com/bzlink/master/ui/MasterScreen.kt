@@ -65,7 +65,6 @@ fun MasterApp(viewModel: SessionViewModel) {
             onConnect = viewModel::connect,
             onDisconnect = viewModel::disconnect,
             onToggleKeyboard = viewModel::toggleKeyboard,
-            mapToRemote = viewModel::mapToRemote,
             onMove = viewModel::sendMouseMove,
             onButton = { x, y, down, button -> viewModel.sendMouseButton(x, y, down, button) },
             onWheel = viewModel::sendMouseWheel,
@@ -81,7 +80,6 @@ fun MasterScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onToggleKeyboard: () -> Unit,
-    mapToRemote: (Float, Float, Float, Float) -> Pair<Int, Int>?,
     onMove: (Int, Int) -> Unit,
     onButton: (Int, Int, Boolean, MouseButtonKind) -> Unit,
     onWheel: (Int, Int, Int) -> Unit,
@@ -203,7 +201,8 @@ fun MasterScreen(
             if (state.connected) {
                 RemoteDesktopView(
                     bitmap = state.frame,
-                    mapToRemote = mapToRemote,
+                    screenWidth = state.screenWidth,
+                    screenHeight = state.screenHeight,
                     onMove = onMove,
                     onButton = onButton,
                     onWheel = onWheel,
