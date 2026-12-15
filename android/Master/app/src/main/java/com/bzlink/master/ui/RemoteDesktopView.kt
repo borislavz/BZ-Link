@@ -33,15 +33,13 @@ import kotlin.math.min
 /**
  * Full-screen remote desktop surface.
  *
- * Gesture split:
- * - 1 finger tap = left click
- * - 1 finger long-press (~450ms) = right click
- * - 1 finger drag past slop = left-button press-drag-release
- * - While zoomed: finger near viewport edge auto-pans toward off-screen content
- * - 2 fingers: pinch zoom / pan when zoomed; wheel at fit scale
- * - Double-tap: reset zoom
- *
- * A local cursor overlay tracks the mapped pointer so clicks are visible.
+ * Gestures:
+ * - Tap = left click
+ * - Long-press then release (no move) = right click
+ * - Long-press then move = left-button drag (intentional)
+ * - Free finger move = MouseMove only (no buttons) — does not select text
+ * - Pinch zoom; two-finger pan when zoomed; edge auto-pan when zoomed
+ * - Double-tap = reset zoom
  */
 @Composable
 fun RemoteDesktopView(
@@ -77,7 +75,12 @@ private class ZoomCallbacks(
 
 private enum class FingerMode {
     Idle,
+    /** Finger down, little/no move yet — may become tap, right-click, or drag. */
     Pending,
+    /** Free cursor reposition — MouseMove only, never holds a button. */
+    Moving,
+    /** Long-press armed: release soon = right click; move = left drag. */
+    DragArmed,
     DraggingLeft,
     DidRightClick,
     Cancelled,
@@ -90,6 +93,8 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     private val imageView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.MATRIX
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        isClickable = false
+        isFocusable = false
     }
 
     private val cursorView = CursorOverlay(context).apply {
@@ -118,11 +123,13 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     private var suppressNextUpClick = false
     private var edgePanRunning = false
     private var lastEdgePanFrameNs = 0L
+    private var lastBitmapW = 0
+    private var lastBitmapH = 0
 
     private val density = resources.displayMetrics.density
     private val edgeMarginPx = EDGE_MARGIN_DP * density
     private val edgeMaxSpeedPxPerSec = EDGE_MAX_SPEED_DP_PER_SEC * density
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val tapSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val handler = Handler(Looper.getMainLooper())
     private val longPressRunnable = Runnable { onLongPressFired() }
     private val edgePanCallback = Choreographer.FrameCallback { frameTimeNs ->
@@ -138,6 +145,7 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
                 cancelFingerForMultiTouch()
                 multiTouch = true
+                stopEdgePanLoop()
                 lastFocusX = detector.focusX
                 lastFocusY = detector.focusY
                 lastCentroid = PointF(detector.focusX, detector.focusY)
@@ -147,17 +155,14 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val focusX = detector.focusX
                 val focusY = detector.focusY
-                val factor = detector.scaleFactor
-                val newScale = (scale * factor).coerceIn(MIN_SCALE, MAX_SCALE)
+                val newScale = (scale * detector.scaleFactor).coerceIn(MIN_SCALE, MAX_SCALE)
 
-                translateX = focusX - (focusX - translateX) * (newScale / scale)
-                translateY = focusY - (focusY - translateY) * (newScale / scale)
+                // Zoom about pinch focus (pan while pinching comes from centroid tracking).
+                if (scale > 0f) {
+                    translateX = focusX - (focusX - translateX) * (newScale / scale)
+                    translateY = focusY - (focusY - translateY) * (newScale / scale)
+                }
                 scale = newScale
-                translateX += focusX - lastFocusX
-                translateY += focusY - lastFocusY
-                lastFocusX = focusX
-                lastFocusY = focusY
-
                 if (scale <= 1.01f) {
                     scale = 1f
                     translateX = 0f
@@ -165,14 +170,10 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                 }
                 clampTranslation()
                 applyTransform()
+                lastFocusX = focusX
+                lastFocusY = focusY
                 lastCentroid = PointF(focusX, focusY)
                 return true
-            }
-
-            override fun onScaleEnd(detector: ScaleGestureDetector) {
-                lastFocusX = detector.focusX
-                lastFocusY = detector.focusY
-                lastCentroid = PointF(detector.focusX, detector.focusY)
             }
         },
     )
@@ -185,11 +186,10 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                 translateX = 0f
                 translateY = 0f
                 applyTransform()
-                // Swallow the second tap's click: pending state may already have fired a click
-                // on the first UP; mark so a trailing UP from the double-tap sequence is quiet.
                 suppressNextUpClick = true
                 cancelLongPressTimer()
-                if (fingerMode == FingerMode.Pending) {
+                stopEdgePanLoop()
+                if (fingerMode == FingerMode.Pending || fingerMode == FingerMode.Moving) {
                     fingerMode = FingerMode.Cancelled
                 }
                 return true
@@ -200,26 +200,33 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     init {
         addView(imageView)
         addView(cursorView)
+        // Listen on the view itself so we always get stream events.
         setOnTouchListener { _, event -> handleTouch(event) }
     }
 
     fun setBitmap(bmp: Bitmap?) {
-        if (bmp === bitmap) return
+        if (bmp === bitmap) {
+            // Same instance — still ensure matrix is applied (ImageView can drop it).
+            applyTransform()
+            return
+        }
+        val sizeChanged = bmp == null ||
+            bmp.width != lastBitmapW ||
+            bmp.height != lastBitmapH
         bitmap = bmp
         if (bmp == null || bmp.isRecycled) {
             imageView.setImageBitmap(null)
+            lastBitmapW = 0
+            lastBitmapH = 0
             return
         }
+        lastBitmapW = bmp.width
+        lastBitmapH = bmp.height
         imageView.setImageBitmap(bmp)
-        if (width > 0 && height > 0) {
+        if (sizeChanged || width > 0) {
             rebuildBaseMatrix()
-            applyTransform()
-        } else {
-            post {
-                rebuildBaseMatrix()
-                applyTransform()
-            }
         }
+        applyTransform()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -235,7 +242,7 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
         val vh = height.toFloat()
         if (vw <= 0f || vh <= 0f || bmp.width <= 0 || bmp.height <= 0) return
 
-        val fit = min(vw / bmp.width, vh / bmp.height)
+        val fit = min(vw / bmp.width.toFloat(), vh / bmp.height.toFloat())
         val drawW = bmp.width * fit
         val drawH = bmp.height * fit
         val dx = (vw - drawW) / 2f
@@ -246,12 +253,14 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     }
 
     private fun applyTransform() {
+        if (width <= 0 || height <= 0) return
         drawMatrix.set(baseMatrix)
         val cx = width / 2f
         val cy = height / 2f
         drawMatrix.postScale(scale, scale, cx, cy)
         drawMatrix.postTranslate(translateX, translateY)
         imageView.imageMatrix = drawMatrix
+        imageView.invalidate()
     }
 
     private fun clampTranslation() {
@@ -265,13 +274,23 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
         val vh = height.toFloat()
         if (vw <= 0f || vh <= 0f) return
 
-        val fit = min(vw / bmp.width, vh / bmp.height)
-        val drawW = bmp.width * fit * scale
-        val drawH = bmp.height * fit * scale
-        val maxX = max(0f, (drawW - vw) / 2f)
-        val maxY = max(0f, (drawH - vh) / 2f)
-        translateX = translateX.coerceIn(-maxX, maxX)
-        translateY = translateY.coerceIn(-maxY, maxY)
+        // Measure overflow from the fitted bitmap corners after user scale (before pan).
+        val m = Matrix(baseMatrix)
+        m.postScale(scale, scale, vw / 2f, vh / 2f)
+        val pts = floatArrayOf(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat())
+        m.mapPoints(pts)
+        val left = min(pts[0], pts[2])
+        val right = max(pts[0], pts[2])
+        val top = min(pts[1], pts[3])
+        val bottom = max(pts[1], pts[3])
+
+        // translate shifts the mapped rect; keep content able to cover the viewport when larger.
+        val minTx = vw - right // usually negative
+        val maxTx = -left // usually positive
+        val minTy = vh - bottom
+        val maxTy = -top
+        translateX = if (maxTx >= minTx) translateX.coerceIn(minTx, maxTx) else 0f
+        translateY = if (maxTy >= minTy) translateY.coerceIn(minTy, maxTy) else 0f
     }
 
     /** Undo zoom/pan so [mapToRemote] sees fit-letterboxed view coordinates. */
@@ -312,19 +331,20 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (event.pointerCount >= 2 || scaleDetector.isInProgress) {
+                if (event.pointerCount >= 2) {
                     cancelFingerForMultiTouch()
                     multiTouch = true
                     stopEdgePanLoop()
                     val c = centroid(event)
                     val prev = lastCentroid
-                    if (prev != null && !scaleDetector.isInProgress) {
+                    if (prev != null) {
                         if (scale > 1f) {
+                            // Always pan with two-finger centroid while zoomed (pinch uses onScale).
                             translateX += c.x - prev.x
                             translateY += c.y - prev.y
                             clampTranslation()
                             applyTransform()
-                        } else {
+                        } else if (!scaleDetector.isInProgress) {
                             val dy = c.y - lastScrollY
                             if (abs(dy) > 24f) {
                                 val content = toContent(c.x, c.y)
@@ -348,14 +368,28 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                         FingerMode.Pending -> {
                             updatePointer(event.x, event.y, moveRemote = true)
                             val dist = hypot(event.x - downX, event.y - downY)
-                            if (dist > touchSlop) {
+                            if (dist > tapSlop) {
+                                // Free cursor move — do NOT press left button (avoids text selection).
                                 cancelLongPressTimer()
-                                beginLeftDrag(event.x, event.y)
+                                fingerMode = FingerMode.Moving
                             }
+                            panIfNearEdge(event.x, event.y)
                             startEdgePanLoop()
                         }
-                        FingerMode.DraggingLeft, FingerMode.DidRightClick -> {
+                        FingerMode.Moving, FingerMode.DidRightClick -> {
                             updatePointer(event.x, event.y, moveRemote = true)
+                            panIfNearEdge(event.x, event.y)
+                            startEdgePanLoop()
+                        }
+                        FingerMode.DragArmed -> {
+                            // Long-press then move → intentional left drag.
+                            beginLeftDrag(event.x, event.y)
+                            panIfNearEdge(event.x, event.y)
+                            startEdgePanLoop()
+                        }
+                        FingerMode.DraggingLeft -> {
+                            updatePointer(event.x, event.y, moveRemote = true)
+                            panIfNearEdge(event.x, event.y)
                             startEdgePanLoop()
                         }
                         else -> stopEdgePanLoop()
@@ -388,6 +422,15 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                             fireLeftClick(event.x, event.y)
                         }
                     }
+                    FingerMode.Moving -> {
+                        // Free reposition — no click on lift.
+                    }
+                    FingerMode.DragArmed -> {
+                        // Long-press then release without moving = right click.
+                        if (event.actionMasked == MotionEvent.ACTION_UP) {
+                            fireRightClick(event.x, event.y)
+                        }
+                    }
                     FingerMode.DraggingLeft -> {
                         endLeftDrag(event.x, event.y)
                     }
@@ -397,11 +440,25 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
                 multiTouch = false
                 lastCentroid = null
                 suppressNextUpClick = false
-                // Keep cursor visible briefly so the user sees where the click landed.
                 handler.postDelayed({ hideCursorIfIdle() }, CURSOR_HIDE_DELAY_MS)
             }
         }
         return true
+    }
+
+    /** Immediate edge pan on move (more reliable than waiting for the next vsync alone). */
+    private fun panIfNearEdge(fingerX: Float, fingerY: Float) {
+        if (scale <= 1f || multiTouch) return
+        val pushX = edgePush(fingerX, width.toFloat(), edgeMarginPx)
+        val pushY = edgePush(fingerY, height.toFloat(), edgeMarginPx)
+        if (pushX == 0f && pushY == 0f) return
+        // One frame-ish step so dragging along the edge feels continuous.
+        val step = edgeMaxSpeedPxPerSec / 60f
+        translateX -= pushX * step
+        translateY -= pushY * step
+        clampTranslation()
+        applyTransform()
+        updatePointer(fingerX, fingerY, moveRemote = true)
     }
 
     private fun startEdgePanLoop() {
@@ -410,6 +467,8 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
             return
         }
         if (fingerMode != FingerMode.Pending &&
+            fingerMode != FingerMode.Moving &&
+            fingerMode != FingerMode.DragArmed &&
             fingerMode != FingerMode.DraggingLeft &&
             fingerMode != FingerMode.DidRightClick
         ) {
@@ -442,16 +501,15 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
         val prevNs = lastEdgePanFrameNs
         lastEdgePanFrameNs = frameTimeNs
         if (prevNs != 0L) {
-            val dtSec = ((frameTimeNs - prevNs).coerceAtMost(50_000_000L)).toFloat() / 1_000_000_000f
+            val dtSec = ((frameTimeNs - prevNs).coerceIn(1_000_000L, 50_000_000L)).toFloat() /
+                1_000_000_000f
             val pushX = edgePush(lastFingerX, width.toFloat(), edgeMarginPx)
             val pushY = edgePush(lastFingerY, height.toFloat(), edgeMarginPx)
             if (pushX != 0f || pushY != 0f) {
-                // Finger at right/bottom edge → reveal content in that direction (pan opposite).
                 translateX -= pushX * edgeMaxSpeedPxPerSec * dtSec
                 translateY -= pushY * edgeMaxSpeedPxPerSec * dtSec
                 clampTranslation()
                 applyTransform()
-                // Finger stays put; remapped remote point moves with the panned content.
                 updatePointer(lastFingerX, lastFingerY, moveRemote = true)
             }
         }
@@ -461,7 +519,6 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** -1..0 near left/top, 0..+1 near right/bottom, 0 otherwise. */
     private fun edgePush(pos: Float, size: Float, margin: Float): Float {
         if (size <= margin * 2f || margin <= 0f) return 0f
         return when {
@@ -482,11 +539,8 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
 
     private fun onLongPressFired() {
         if (fingerMode != FingerMode.Pending || multiTouch) return
-        fingerMode = FingerMode.DidRightClick
-        val remote = lastRemote ?: return
-        callbacks?.onMove(remote.first, remote.second)
-        callbacks?.onButton(remote.first, remote.second, true, MouseButtonKind.Right)
-        callbacks?.onButton(remote.first, remote.second, false, MouseButtonKind.Right)
+        // Arm: release without move = right click; move = left drag.
+        fingerMode = FingerMode.DragArmed
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         cursorView.flashRightClick()
     }
@@ -506,6 +560,13 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
         val remote = updatePointer(x, y, moveRemote = true) ?: return
         callbacks?.onButton(remote.first, remote.second, true, MouseButtonKind.Left)
         callbacks?.onButton(remote.first, remote.second, false, MouseButtonKind.Left)
+    }
+
+    private fun fireRightClick(x: Float, y: Float) {
+        val remote = updatePointer(x, y, moveRemote = true) ?: lastRemote ?: return
+        callbacks?.onButton(remote.first, remote.second, true, MouseButtonKind.Right)
+        callbacks?.onButton(remote.first, remote.second, false, MouseButtonKind.Right)
+        cursorView.flashRightClick()
     }
 
     private fun cancelFingerForMultiTouch() {
@@ -569,8 +630,8 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
         private const val MAX_SCALE = 5f
         private const val LONG_PRESS_MS = 450L
         private const val CURSOR_HIDE_DELAY_MS = 900L
-        private const val EDGE_MARGIN_DP = 56f
-        private const val EDGE_MAX_SPEED_DP_PER_SEC = 900f
+        private const val EDGE_MARGIN_DP = 72f
+        private const val EDGE_MAX_SPEED_DP_PER_SEC = 1200f
     }
 }
 
@@ -612,7 +673,6 @@ private class CursorOverlay(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (visibility != VISIBLE) return
-        // Classic arrow ~18dp tall; tip at (tipX, tipY).
         val s = 18f * density
         path.reset()
         path.moveTo(tipX, tipY)

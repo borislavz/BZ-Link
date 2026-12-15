@@ -42,7 +42,7 @@ Release (unsigned, for local testing):
 
 1. On the remote PC, run **BzLink.Client** and note the **4-digit** code.
 2. Open **BZ Link Master** on Android, enter the code, tap **Connect / Свържи**.
-3. Local cursor follows your finger. Tap = left click; long-press ≈450ms = right click; drag past slop = left-button drag. Pinch to zoom / pan when zoomed; while zoomed, holding the cursor at a viewport edge auto-pans; double-tap resets zoom; two-finger vertical drag at fit ≈ wheel. Keyboard icon opens the soft keyboard for typing.
+3. Local cursor follows your finger. Tap = left click; free move = cursor only (no mouse button — won’t select text); long-press then release = right click; long-press then move = left-button drag. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom. Keyboard icon opens the soft keyboard for typing.
 4. **Disconnect / Прекрати** sends a clean `Disconnect` and closes the WebSocket.
 
 Override broker URL at build time by editing `DEFAULT_BROKER_WS` in `app/build.gradle.kts` (or set the constant used by `RemoteSession`).

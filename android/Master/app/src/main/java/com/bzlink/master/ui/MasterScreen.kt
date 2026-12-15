@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bzlink.master.BuildConfig
 import com.bzlink.master.protocol.MouseButtonKind
 
 private val Bg = Color(0xFF1E1F22)
@@ -148,7 +149,7 @@ fun MasterScreen(
                     enabled = !state.connecting && state.code.length == 4,
                     colors = ButtonDefaults.buttonColors(containerColor = Accent),
                 ) {
-                    Text(if (state.connecting) "…" else "Connect / Свържи")
+                    Text(if (state.connecting) "…" else "Connect")
                 }
             } else {
                 IconButton(onClick = onToggleKeyboard) {
@@ -157,7 +158,7 @@ fun MasterScreen(
                 OutlinedButton(onClick = onDisconnect) {
                     Icon(Icons.Default.LinkOff, contentDescription = null, tint = Fg)
                     Spacer(Modifier.width(6.dp))
-                    Text("Disconnect / Прекрати", color = Fg)
+                    Text("Disconnect", color = Fg)
                 }
             }
         }
@@ -247,6 +248,15 @@ fun MasterScreen(
                     Text("Broker: wss://bz-link.fly.dev/ws", color = Muted, fontSize = 12.sp)
                 }
             }
+
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                color = Muted.copy(alpha = 0.55f),
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp),
+            )
         }
     }
 }
