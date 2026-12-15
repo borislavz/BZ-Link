@@ -11,9 +11,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -28,7 +28,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -60,9 +59,6 @@ private val Panel = Color(0xFF111214)
 private val Accent = Color(0xFF4EA1FF)
 private val Fg = Color(0xFFE8E8E8)
 private val Muted = Color(0xFF9AA0A6)
-
-/** Past vertical mid so the code field clears a top punch-hole / front camera. */
-private val CodeBandOffsetY = 56.dp
 
 @Composable
 fun MasterApp(viewModel: SessionViewModel) {
@@ -110,7 +106,8 @@ fun MasterScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Bg)
-            .padding(12.dp),
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -120,18 +117,66 @@ fun MasterScreen(
             Text(
                 text = "BZ Link",
                 color = Fg,
-                fontSize = 22.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.weight(1f))
-            if (state.connected) {
+            if (!state.connected) {
+                // Code + Enter near the top (below status bar / camera), Enter pinned far right.
+                BasicTextField(
+                    value = state.code,
+                    onValueChange = onCodeChanged,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = Fg,
+                        fontSize = 18.sp,
+                        fontFamily = FontFamily.Monospace,
+                        textAlign = TextAlign.Center,
+                    ),
+                    cursorBrush = SolidColor(Accent),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(onGo = { onConnect() }),
+                    modifier = Modifier
+                        .width(100.dp)
+                        .background(Panel, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.Center) {
+                            if (state.code.isEmpty()) {
+                                Text("Code", color = Muted, fontSize = 14.sp)
+                            }
+                            inner()
+                        }
+                    },
+                )
+                Button(
+                    onClick = onConnect,
+                    enabled = !state.connecting && state.code.length == 4,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    if (state.connecting) {
+                        Text("…", color = Fg, fontSize = 16.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
+                            contentDescription = "Connect",
+                            tint = Fg,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            } else {
                 IconButton(onClick = onToggleKeyboard) {
                     Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)
                 }
-                OutlinedButton(onClick = onDisconnect) {
-                    Icon(Icons.Default.LinkOff, contentDescription = null, tint = Fg)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Disconnect", color = Fg)
+                IconButton(onClick = onDisconnect) {
+                    Icon(Icons.Default.LinkOff, contentDescription = "Disconnect", tint = Fg)
                 }
             }
         }
@@ -203,82 +248,25 @@ fun MasterScreen(
                     )
                 }
             } else {
-                // Hint above the mid band.
-                Text(
-                    text = "Enter Client 4-digit code",
-                    color = Muted,
-                    fontSize = 13.sp,
+                Column(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .offset(y = CodeBandOffsetY - 48.dp),
-                )
-
-                // Code field: horizontally centered, slightly past vertical middle (below notch).
-                BasicTextField(
-                    value = state.code,
-                    onValueChange = onCodeChanged,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = Fg,
-                        fontSize = 22.sp,
-                        fontFamily = FontFamily.Monospace,
-                        textAlign = TextAlign.Center,
-                    ),
-                    cursorBrush = SolidColor(Accent),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.NumberPassword,
-                        imeAction = ImeAction.Go,
-                    ),
-                    keyboardActions = KeyboardActions(onGo = { onConnect() }),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .offset(y = CodeBandOffsetY)
-                        .width(120.dp)
-                        .background(Bg, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.Center) {
-                            if (state.code.isEmpty()) {
-                                Text("Code", color = Muted, fontSize = 16.sp)
-                            }
-                            inner()
-                        }
-                    },
-                )
-
-                // Square Enter / return button pinned to the far right on the same band.
-                Button(
-                    onClick = onConnect,
-                    enabled = !state.connecting && state.code.length == 4,
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .offset(y = CodeBandOffsetY)
-                        .padding(end = 12.dp)
-                        .size(52.dp),
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.Start,
                 ) {
-                    if (state.connecting) {
-                        Text("…", color = Fg, fontSize = 18.sp)
-                    } else {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
-                            contentDescription = "Connect",
-                            tint = Fg,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
+                    Text(
+                        "Enter the Client 4-digit code in the top bar, then tap Enter.",
+                        color = Muted,
+                        fontSize = 14.sp,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        "Broker: wss://bz-link.fly.dev/ws",
+                        color = Muted.copy(alpha = 0.7f),
+                        fontSize = 12.sp,
+                    )
                 }
-
-                Text(
-                    text = "Broker: wss://bz-link.fly.dev/ws",
-                    color = Muted.copy(alpha = 0.7f),
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 28.dp),
-                )
             }
 
             Text(
