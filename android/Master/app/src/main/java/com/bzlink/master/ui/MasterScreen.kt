@@ -1,5 +1,6 @@
 package com.bzlink.master.ui
 
+import android.app.Activity
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LinkOff
@@ -42,6 +44,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -92,6 +95,7 @@ fun MasterScreen(
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val keyFocus = remember { FocusRequester() }
+    val activity = LocalContext.current as? Activity
 
     LaunchedEffect(state.showKeyboard, state.connected) {
         if (state.connected && state.showKeyboard) {
@@ -122,7 +126,7 @@ fun MasterScreen(
             )
             Spacer(Modifier.weight(1f))
             if (!state.connected) {
-                // Code + Enter near the top (below status bar / camera), Enter pinned far right.
+                // Code + Enter sit left of the far-right Exit button.
                 BasicTextField(
                     value = state.code,
                     onValueChange = onCodeChanged,
@@ -178,6 +182,24 @@ fun MasterScreen(
                 IconButton(onClick = onDisconnect) {
                     Icon(Icons.Default.LinkOff, contentDescription = "Disconnect", tint = Fg)
                 }
+            }
+            // Far-right square Exit (closes the app).
+            Button(
+                onClick = {
+                    if (state.connected) onDisconnect()
+                    activity?.finish()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Panel),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                    contentDescription = "Exit",
+                    tint = Fg,
+                    modifier = Modifier.size(24.dp),
+                )
             }
         }
 
