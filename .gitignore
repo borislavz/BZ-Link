@@ -28,3 +28,10 @@ publish/
 
 probe_*.webm
 
+## Android
+android/**/local.properties
+android/**/.gradle/
+android/**/build/
+android/**/*.apk
+android/**/*.aab
+

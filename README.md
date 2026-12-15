@@ -5,7 +5,8 @@ Simplified TeamViewer-style remote desktop for **Windows**.
 | App | Role |
 |---|---|
 | **BzLink.Client** | Session UI on the remote PC. Shows a **4-digit pairing code**, streams screen, accepts mouse/keyboard. Also listens on LAN. |
-| **BzLink.Master** | Controller UI. Enter code to connect over the internet (broker relay), or use LAN discovery / direct IP. |
+| **BzLink.Master** | Controller UI (Windows WPF). Enter code to connect over the internet (broker relay), or use LAN discovery / direct IP. |
+| **Android Master** | Kotlin controller on phone/tablet (`android/Master`). Enter code → broker WebSocket → JPEG frames + touch/keyboard. |
 | **BzLink.Broker** | Minimal Fly.io WebSocket relay for pairing + media when NAT blocks direct LAN. |
 
 ## Deploy Client to a remote PC (Google Drive)
@@ -54,6 +55,8 @@ src/
   BzLink.Client/     WPF session UI + LAN agent
   BzLink.Master/     WPF controller
   BzLink.Broker/     ASP.NET Core WebSocket broker
+android/
+  Master/            Kotlin / Compose Android Master (see android/Master/README.md)
 ```
 
 ## Build / publish apps
