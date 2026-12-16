@@ -28,10 +28,10 @@ data class SessionUiState(
     val selectedCodec: ScreenCodec = ScreenCodec.Jpeg,
 )
 
-class SessionViewModel(
-    app: Application,
-    private val brokerUrl: String = RemoteSession.DefaultBrokerUrl,
-) : AndroidViewModel(app) {
+class SessionViewModel(app: Application) : AndroidViewModel(app) {
+    // Keep a single Application ctor so ViewModelProvider can reflectively
+    // instantiate this AndroidViewModel (extra default params break launch).
+    private val brokerUrl: String = RemoteSession.DefaultBrokerUrl
     private var session: RemoteSession? = null
 
     private val _ui = MutableStateFlow(SessionUiState(status = "Enter the 4-digit Client code."))
