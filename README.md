@@ -105,7 +105,7 @@ After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If y
 ### How the broker works
 
 1. Client opens WebSocket `/ws`, sends `{"role":"client","machineName":"…"}`.
-2. Broker replies with `{"type":"code","code":"1234"}` (valid ~15 minutes until paired).
+2. Broker replies with `{"type":"code","code":"1234"}` (valid ~60 minutes until paired).
 3. Master opens `/ws`, sends `{"role":"master","code":"1234"}`.
 4. Broker pairs both sides and **relays binary session frames** (screen JPEG + input) end-to-end.
 5. Existing framed protocol (Hello / Frame / Mouse / Key / Disconnect) runs unchanged over the relay.

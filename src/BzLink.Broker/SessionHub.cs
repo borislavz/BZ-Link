@@ -9,7 +9,7 @@ namespace BzLink.Broker;
 internal sealed class SessionHub
 {
     private readonly ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
-    private readonly TimeSpan _codeTtl = TimeSpan.FromMinutes(15);
+    private readonly TimeSpan _codeTtl = TimeSpan.FromMinutes(60);
 
     public async Task HandleAsync(WebSocket socket, CancellationToken ct)
     {
@@ -132,7 +132,7 @@ internal sealed class SessionHub
             }
 
             room.Master = socket;
-            room.ExpiresUtc = DateTime.UtcNow + TimeSpan.FromHours(4);
+            room.ExpiresUtc = DateTime.UtcNow + TimeSpan.FromHours(24);
             room.Paired.TrySetResult(true);
         }
 
