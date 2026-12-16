@@ -35,7 +35,7 @@ public static class AppVersion
             }
 
             var asm = Assembly.GetEntryAssembly()?.GetName().Version;
-            return asm is null ? "v1.0.1" : $"v{asm.Major}.{asm.Minor}.{asm.Build}";
+            return asm is null ? "v1.0.3" : $"v{asm.Major}.{asm.Minor}.{asm.Build}";
         }
     }
 

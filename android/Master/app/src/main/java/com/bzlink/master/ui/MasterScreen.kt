@@ -139,6 +139,11 @@ fun MasterScreen(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                color = Muted,
+                fontSize = 12.sp,
+            )
             Spacer(Modifier.weight(1f))
 
             // Order: Code, Enter/connect, then codec selection.
@@ -223,11 +228,12 @@ fun MasterScreen(
             }
 
             if (state.connected) {
+                // Copy = Android → Client; Paste = Client → Android.
                 IconButton(onClick = onClipToRemote) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Send clipboard to Client", tint = Fg)
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy: send Android clipboard to Client", tint = Fg)
                 }
                 IconButton(onClick = onClipFromRemote) {
-                    Icon(Icons.Default.ContentPaste, contentDescription = "Fetch Client clipboard", tint = Fg)
+                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste: fetch Client clipboard to Android", tint = Fg)
                 }
                 IconButton(onClick = onToggleKeyboard) {
                     Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)
@@ -347,17 +353,14 @@ fun MasterScreen(
                         color = Muted.copy(alpha = 0.7f),
                         fontSize = 11.sp,
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "When connected: Copy sends phone clipboard to PC; Paste pulls PC clipboard here.",
+                        color = Muted.copy(alpha = 0.7f),
+                        fontSize = 11.sp,
+                    )
                 }
             }
-
-            Text(
-                text = "v${BuildConfig.VERSION_NAME}",
-                color = Muted.copy(alpha = 0.55f),
-                fontSize = 10.sp,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp),
-            )
         }
     }
 }

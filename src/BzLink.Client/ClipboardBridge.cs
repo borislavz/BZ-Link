@@ -17,7 +17,11 @@ internal static class ClipboardBridge
             {
                 try
                 {
-                    Clipboard.SetText(text ?? string.Empty);
+                    // Clipboard.SetText rejects empty/null; clear instead.
+                    if (string.IsNullOrEmpty(text))
+                        Clipboard.Clear();
+                    else
+                        Clipboard.SetText(text);
                 }
                 catch
                 {

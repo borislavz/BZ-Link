@@ -286,10 +286,17 @@ class RemoteSession(
     }
 
     private suspend fun sendRaw(type: MessageType, payload: ByteArray) {
-        val ws = webSocket ?: return
+        val ws = webSocket ?: throw IllegalStateException("Not connected.")
+        if (!sessionActive.get() && type != MessageType.HelloAck && type != MessageType.Disconnect) {
+            // Allow HelloAck during handshake; require active session for input/clipboard.
+            if (type == MessageType.Clipboard || type == MessageType.ClipboardRequest) {
+                throw IllegalStateException("Session not active.")
+            }
+        }
         val frame = FramedMessage.encode(type, payload)
         sendMutex.withLock {
-            ws.send(ByteString.of(*frame))
+            val ok = ws.send(ByteString.of(*frame))
+            if (!ok) throw IllegalStateException("WebSocket send failed (buffer full or closed).")
         }
     }
 

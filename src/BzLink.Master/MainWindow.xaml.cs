@@ -196,7 +196,10 @@ public partial class MainWindow : Window
         {
             try
             {
-                Clipboard.SetText(text ?? string.Empty);
+                if (string.IsNullOrEmpty(text))
+                    Clipboard.Clear();
+                else
+                    Clipboard.SetText(text);
                 StatusText.Text = "Clipboard received from Client.";
             }
             catch (Exception ex)

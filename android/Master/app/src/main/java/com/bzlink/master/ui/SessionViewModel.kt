@@ -103,21 +103,37 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value = _ui.value.copy(showKeyboard = !_ui.value.showKeyboard)
     }
 
-    /** Push Android clipboard text to the Windows Client. */
+    /** Push Android clipboard text to the Windows Client (Copy icon). */
     fun sendClipboardToRemote() {
+        if (!_ui.value.connected || session == null) {
+            _ui.value = _ui.value.copy(status = "Connect first, then tap Copy to send clipboard.")
+            return
+        }
         viewModelScope.launch {
             val text = readLocalClipboard()
+            if (text.isEmpty()) {
+                _ui.value = _ui.value.copy(
+                    status = "Android clipboard is empty — copy text here first, then tap Copy.",
+                )
+                return@launch
+            }
             try {
                 session?.sendClipboard(text)
-                _ui.value = _ui.value.copy(status = "Clipboard sent to Client.")
+                _ui.value = _ui.value.copy(
+                    status = "Sent ${text.length} chars to Client clipboard.",
+                )
             } catch (t: Throwable) {
                 _ui.value = _ui.value.copy(status = "Clipboard send failed: ${t.message}")
             }
         }
     }
 
-    /** Request Windows Client clipboard and apply it locally when it arrives. */
+    /** Request Windows Client clipboard and apply it locally (Paste icon). */
     fun requestClipboardFromRemote() {
+        if (!_ui.value.connected || session == null) {
+            _ui.value = _ui.value.copy(status = "Connect first, then tap Paste to fetch Client clipboard.")
+            return
+        }
         viewModelScope.launch {
             try {
                 session?.requestClipboard()
@@ -171,7 +187,13 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             s.clipboard.collect { text ->
                 writeLocalClipboard(text)
-                _ui.value = _ui.value.copy(status = "Clipboard received from Client.")
+                _ui.value = _ui.value.copy(
+                    status = if (text.isEmpty()) {
+                        "Client clipboard was empty."
+                    } else {
+                        "Pasted ${text.length} chars from Client into Android clipboard."
+                    },
+                )
             }
         }
     }
