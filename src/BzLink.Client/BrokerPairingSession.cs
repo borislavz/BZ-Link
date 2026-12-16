@@ -12,6 +12,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
     private ClientWebSocket? _ws;
     private CancellationTokenSource? _cts;
     private int _busy;
+    private int _disposed;
 
     public string? Code { get; private set; }
     public event Action<string>? CodeReceived;
@@ -28,6 +29,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
 
         StatusChanged?.Invoke($"Connecting to broker…");
         _ws = new ClientWebSocket();
+        _ws.Options.KeepAliveInterval = ProtocolConstants.WebSocketKeepAliveInterval;
         await _ws.ConnectAsync(new Uri(_brokerWsUrl), ct).ConfigureAwait(false);
 
         var hello = BrokerJson.Serialize(new BrokerHello
@@ -251,6 +253,9 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         _cts?.Cancel();
         if (_ws is not null)
         {
@@ -261,9 +266,11 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
             }
             catch { /* ignore */ }
             _ws.Dispose();
+            _ws = null;
         }
 
         _cts?.Dispose();
+        _cts = null;
         _capture.Dispose();
     }
 }

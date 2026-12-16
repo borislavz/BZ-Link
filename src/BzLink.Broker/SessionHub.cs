@@ -9,7 +9,9 @@ namespace BzLink.Broker;
 internal sealed class SessionHub
 {
     private readonly ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
+    /// <summary>Unpaired code lifetime. Paired rooms stay until a socket closes (ExpiresUtc is bookkeeping only).</summary>
     private readonly TimeSpan _codeTtl = TimeSpan.FromMinutes(60);
+    private static readonly TimeSpan PairedSessionTtl = TimeSpan.FromHours(24);
 
     public async Task HandleAsync(WebSocket socket, CancellationToken ct)
     {
@@ -92,7 +94,9 @@ internal sealed class SessionHub
                 MachineName = machineName,
             }, ct).ConfigureAwait(false);
 
+            Console.WriteLine($"[{DateTime.UtcNow:O}] room {code} paired — relaying");
             await RelayBothAsync(room.Client, room.Master, ct).ConfigureAwait(false);
+            Console.WriteLine($"[{DateTime.UtcNow:O}] room {code} relay ended");
         }
         finally
         {
@@ -132,7 +136,7 @@ internal sealed class SessionHub
             }
 
             room.Master = socket;
-            room.ExpiresUtc = DateTime.UtcNow + TimeSpan.FromHours(24);
+            room.ExpiresUtc = DateTime.UtcNow + PairedSessionTtl;
             room.Paired.TrySetResult(true);
         }
 
@@ -231,7 +235,8 @@ internal sealed class SessionHub
         var now = DateTime.UtcNow;
         foreach (var kv in _rooms)
         {
-            if (now <= kv.Value.ExpiresUtc || kv.Value.Master is not null)
+            // Never TTL-evict an already-paired room; lifetime is the open WebSockets.
+            if (kv.Value.Master is not null || now <= kv.Value.ExpiresUtc)
                 continue;
             if (_rooms.TryRemove(kv.Key, out var room))
             {

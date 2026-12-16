@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using BzLink.Broker;
+using BzLink.Protocol;
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
@@ -7,7 +8,8 @@ var hub = new SessionHub();
 
 app.UseWebSockets(new WebSocketOptions
 {
-    KeepAliveInterval = TimeSpan.FromSeconds(30),
+    // Protocol-level ping/pong; must stay well under typical proxy idle windows.
+    KeepAliveInterval = ProtocolConstants.WebSocketKeepAliveInterval,
 });
 
 app.MapGet("/", () => Results.Text("BZ Link broker — WebSocket endpoint: /ws\n"));

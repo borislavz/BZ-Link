@@ -79,6 +79,7 @@ internal sealed class RemoteSession : IAsyncDisposable
 
         StatusChanged?.Invoke($"Connecting to broker…");
         _ws = new ClientWebSocket();
+        _ws.Options.KeepAliveInterval = ProtocolConstants.WebSocketKeepAliveInterval;
         await _ws.ConnectAsync(new Uri(brokerWsUrl), linked.Token).ConfigureAwait(false);
 
         var hello = BrokerJson.Serialize(new BrokerHello { Role = "master", Code = code });

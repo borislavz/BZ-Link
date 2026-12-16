@@ -100,6 +100,8 @@ fly status
 curl https://bz-link.fly.dev/health
 ```
 
+**Required for long sessions:** redeploy after `fly.toml` / broker keepalive changes. `auto_stop_machines` must stay `"off"` — Fly autostop closes open WebSockets (close code 1012) after a few minutes and looks like a random disconnect. Broker + Client/Master also send WebSocket ping/pong every ~20s.
+
 After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If you choose another app name, set `BZLINK_BROKER=wss://<app>.fly.dev/ws` on both PCs.
 
 ### How the broker works
@@ -109,6 +111,7 @@ After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If y
 3. Master opens `/ws`, sends `{"role":"master","code":"1234"}`.
 4. Broker pairs both sides and **relays binary session frames** (screen JPEG + input) end-to-end.
 5. Existing framed protocol (Hello / Frame / Mouse / Key / Disconnect) runs unchanged over the relay.
+6. After a session ends or the broker drops, Client automatically requests a **new** code (no relaunch). Master must enter the new code. Same-code resume of a torn-down relay is not supported.
 
 ## Client autostart / firewall
 

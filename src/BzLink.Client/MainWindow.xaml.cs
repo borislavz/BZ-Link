@@ -51,30 +51,58 @@ public partial class MainWindow : Window
     private async Task RunPairingAsync()
     {
         if (_cts is null) return;
-        _pairing = new BrokerPairingSession(_brokerUrl);
-        _pairing.CodeReceived += code => Dispatcher.Invoke(() =>
-        {
-            CodeText.Text = code;
-            CopyButton.IsEnabled = true;
-        });
-        _pairing.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
-        _pairing.FpsUpdated += OnFpsUpdated;
-        _pairing.SessionEnded += () => Dispatcher.Invoke(() =>
-        {
-            StatusText.Text = "Session ended. Exit and relaunch Client for a new code.";
-            FpsText.Text = "";
-        });
 
-        try
+        // Keep requesting a fresh pairing code after session end or broker drops
+        // so an assist visit does not require relaunching Client.
+        while (!_cts.IsCancellationRequested)
         {
-            await _pairing.RunAsync(_cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            Dispatcher.Invoke(() => StatusText.Text = $"Broker error: {ex.Message}");
+            var pairing = new BrokerPairingSession(_brokerUrl);
+            _pairing = pairing;
+            pairing.CodeReceived += code => Dispatcher.Invoke(() =>
+            {
+                CodeText.Text = code;
+                CopyButton.IsEnabled = true;
+            });
+            pairing.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
+            pairing.FpsUpdated += OnFpsUpdated;
+            pairing.SessionEnded += () => Dispatcher.Invoke(() =>
+            {
+                StatusText.Text = "Session ended. Requesting a new code…";
+                FpsText.Text = "";
+                CopyButton.IsEnabled = false;
+                CodeText.Text = "————";
+            });
+
+            try
+            {
+                await pairing.RunAsync(_cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.Invoke(() => StatusText.Text = $"Broker error: {ex.Message}. Retrying…");
+            }
+            finally
+            {
+                await pairing.DisposeAsync();
+                if (ReferenceEquals(_pairing, pairing))
+                    _pairing = null;
+            }
+
+            if (_cts.IsCancellationRequested)
+                break;
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), _cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
