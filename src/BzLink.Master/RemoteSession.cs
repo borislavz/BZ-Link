@@ -182,22 +182,44 @@ internal sealed class RemoteSession : IAsyncDisposable
 
     private async Task ReceiveLoopWsAsync(CancellationToken ct)
     {
+        string? reason = null;
         try
         {
             while (!ct.IsCancellationRequested && _wsChannel is not null)
             {
                 var msg = await _wsChannel.ReadAsync(ct).ConfigureAwait(false);
-                if (msg is null) break;
-                if (!HandleIncoming(msg.Value)) break;
+                if (msg is null)
+                {
+                    reason = $"broker/peer closed ({_wsChannel.DescribeClose()})";
+                    break;
+                }
+                if (!HandleIncoming(msg.Value))
+                {
+                    reason = "peer sent Disconnect";
+                    break;
+                }
             }
         }
-        catch (OperationCanceledException) { }
-        catch (WebSocketException) { }
-        catch (Exception ex) { StatusChanged?.Invoke($"Session error: {ex.Message}"); }
+        catch (OperationCanceledException)
+        {
+            reason ??= "cancelled";
+        }
+        catch (WebSocketException ex)
+        {
+            reason = $"WebSocketException: {ex.Message} ({WebSocketCloseInfo.Describe(_ws)})";
+            StatusChanged?.Invoke($"Session error: {reason}");
+        }
+        catch (Exception ex)
+        {
+            reason = ex.Message;
+            StatusChanged?.Invoke($"Session error: {ex.Message}");
+        }
         finally
         {
             _sessionActive = false;
-            StatusChanged?.Invoke("Disconnected");
+            StatusChanged?.Invoke(string.IsNullOrEmpty(reason)
+                ? "Disconnected"
+                : $"Disconnected ({reason})");
             Disconnected?.Invoke();
             await CleanupSocketAsync().ConfigureAwait(false);
         }

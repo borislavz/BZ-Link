@@ -7,3 +7,9 @@ publish/
 **/BzLink.Master.exe
 **/*.md
 .git/
+
+BzLink.Client.zip
+BzLink.Master*.apk
+_pub_*/
+*.exe.bak
+

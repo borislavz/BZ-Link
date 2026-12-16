@@ -65,9 +65,12 @@ public partial class MainWindow : Window
             });
             pairing.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
             pairing.FpsUpdated += OnFpsUpdated;
-            pairing.SessionEnded += () => Dispatcher.Invoke(() =>
+            pairing.SessionEnded += reason => Dispatcher.Invoke(() =>
             {
-                StatusText.Text = "Session ended. Requesting a new code…";
+                var detail = string.IsNullOrWhiteSpace(reason) ? "Session ended." : reason.Trim();
+                StatusText.Text = detail.EndsWith('.')
+                    ? $"{detail} Requesting a new code…"
+                    : $"{detail}. Requesting a new code…";
                 FpsText.Text = "";
                 CopyButton.IsEnabled = false;
                 CodeText.Text = "————";

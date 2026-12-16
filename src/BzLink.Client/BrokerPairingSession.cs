@@ -18,7 +18,8 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
     public event Action<string>? CodeReceived;
     public event Action<string>? StatusChanged;
     public event Action<double>? FpsUpdated;
-    public event Action? SessionEnded;
+    /// <summary>Fired when a media session ends; argument is a short disconnect reason for the UI.</summary>
+    public event Action<string>? SessionEnded;
 
     public BrokerPairingSession(string brokerWsUrl) => _brokerWsUrl = brokerWsUrl;
 
@@ -45,7 +46,10 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
         {
             var (msgType, data) = await ReceiveMessageAsync(_ws, ct).ConfigureAwait(false);
             if (msgType == WebSocketMessageType.Close)
-                break;
+            {
+                StatusChanged?.Invoke($"Broker closed before pairing ({WebSocketCloseInfo.Describe(_ws)}).");
+                return;
+            }
 
             if (msgType == WebSocketMessageType.Text)
             {
@@ -72,6 +76,9 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
                 }
             }
         }
+
+        if (!ct.IsCancellationRequested)
+            StatusChanged?.Invoke($"Broker connection lost ({WebSocketCloseInfo.Describe(_ws)}).");
     }
 
     private async Task RunMediaSessionAsync(CancellationToken hostCt)
@@ -86,6 +93,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(hostCt);
         var ct = sessionCts.Token;
         var channel = new WebSocketChannel(_ws);
+        var endReason = "Session ended.";
 
         try
         {
@@ -96,14 +104,18 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
             var ackMsg = await channel.ReadAsync(ct).ConfigureAwait(false);
             if (ackMsg is null || ackMsg.Value.Type != MessageType.HelloAck)
             {
-                StatusChanged?.Invoke("No HelloAck from Master.");
+                endReason = ackMsg is null
+                    ? $"No HelloAck from Master ({channel.DescribeClose()})."
+                    : "No HelloAck from Master.";
+                StatusChanged?.Invoke(endReason);
                 return;
             }
 
             var ack = HelloAckMessage.Decode(ackMsg.Value.Payload);
             if (!ack.Accepted)
             {
-                StatusChanged?.Invoke($"Master declined: {ack.Reason}");
+                endReason = $"Master declined: {ack.Reason}";
+                StatusChanged?.Invoke(endReason);
                 return;
             }
 
@@ -140,19 +152,32 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
             sessionCts.Cancel();
             try { await Task.WhenAll(Ignore(inputTask), Ignore(streamTask)).ConfigureAwait(false); }
             catch { /* ignore */ }
+
+            if (!hostCt.IsCancellationRequested)
+            {
+                endReason =
+                    $"Session ended ({channel.DescribeClose(fallback: $"ws={_ws.State}")}).";
+                StatusChanged?.Invoke(endReason);
+            }
         }
         catch (OperationCanceledException)
         {
         }
+        catch (WebSocketException ex)
+        {
+            endReason =
+                $"Session WebSocket error: {ex.Message} ({WebSocketCloseInfo.Describe(_ws)}).";
+            StatusChanged?.Invoke(endReason);
+        }
         catch (Exception ex)
         {
-            StatusChanged?.Invoke($"Session error: {ex.Message}");
+            endReason = $"Session error: {ex.Message}";
+            StatusChanged?.Invoke(endReason);
         }
         finally
         {
             Interlocked.Exchange(ref _busy, 0);
-            StatusChanged?.Invoke("Session ended.");
-            SessionEnded?.Invoke();
+            SessionEnded?.Invoke(endReason);
         }
     }
 
@@ -169,6 +194,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
             var msg = await channel.ReadAsync(ct).ConfigureAwait(false);
             if (msg is null)
             {
+                // Peer/broker closed the socket — cancel so StreamAsync also exits.
                 sessionCts.Cancel();
                 break;
             }

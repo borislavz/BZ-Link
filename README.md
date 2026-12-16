@@ -102,6 +102,8 @@ curl https://bz-link.fly.dev/health
 
 **Required for long sessions:** redeploy after `fly.toml` / broker keepalive changes. `auto_stop_machines` must stay `"off"` — Fly autostop closes open WebSockets (close code 1012) after a few minutes and looks like a random disconnect. Broker + Client/Master also send WebSocket ping/pong every ~20s.
 
+**Fly trial accounts** stop Machines after ~5 minutes even with autostop off (`Trial machine stopping… add a credit card`). Add a payment method at https://fly.io/trial (or billing) before expecting sessions longer than five minutes. `min_machines_running = 1` keeps one Machine warm once the account is paid.
+
 After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If you choose another app name, set `BZLINK_BROKER=wss://<app>.fly.dev/ws` on both PCs.
 
 ### How the broker works

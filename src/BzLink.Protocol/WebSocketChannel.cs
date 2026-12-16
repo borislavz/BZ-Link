@@ -16,6 +16,9 @@ public sealed class WebSocketChannel
 
     public bool IsOpen => _ws.State == WebSocketState.Open;
 
+    /// <summary>Close status after a clean peer close, or socket state if none was received.</summary>
+    public string DescribeClose(string? fallback = null) => WebSocketCloseInfo.Describe(_ws, fallback);
+
     public async Task WriteAsync(MessageType type, ReadOnlyMemory<byte> payload, CancellationToken ct = default)
     {
         var length = 1 + payload.Length;

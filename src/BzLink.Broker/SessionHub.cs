@@ -95,8 +95,8 @@ internal sealed class SessionHub
             }, ct).ConfigureAwait(false);
 
             Console.WriteLine($"[{DateTime.UtcNow:O}] room {code} paired — relaying");
-            await RelayBothAsync(room.Client, room.Master, ct).ConfigureAwait(false);
-            Console.WriteLine($"[{DateTime.UtcNow:O}] room {code} relay ended");
+            var reason = await RelayBothAsync(room.Client, room.Master, ct).ConfigureAwait(false);
+            Console.WriteLine($"[{DateTime.UtcNow:O}] room {code} relay ended — {reason}");
         }
         finally
         {
@@ -169,46 +169,77 @@ internal sealed class SessionHub
         }
     }
 
-    private static async Task RelayBothAsync(WebSocket a, WebSocket b, CancellationToken ct)
+    private static async Task<string> RelayBothAsync(WebSocket client, WebSocket master, CancellationToken ct)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var t1 = PumpAsync(a, b, linked.Token);
-        var t2 = PumpAsync(b, a, linked.Token);
-        var done = await Task.WhenAny(t1, t2).ConfigureAwait(false);
+        var clientToMaster = PumpAsync(client, master, "client→master", linked.Token);
+        var masterToClient = PumpAsync(master, client, "master→client", linked.Token);
+        var done = await Task.WhenAny(clientToMaster, masterToClient).ConfigureAwait(false);
         linked.Cancel();
-        try { await Task.WhenAll(Ignore(t1), Ignore(t2)).ConfigureAwait(false); }
+        try { await Task.WhenAll(Ignore(clientToMaster), Ignore(masterToClient)).ConfigureAwait(false); }
         catch { /* ignore */ }
-        _ = done;
+
+        try { return await done.ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            return $"cancelled; client={WebSocketCloseInfo.Describe(client)} master={WebSocketCloseInfo.Describe(master)}";
+        }
+        catch (Exception ex)
+        {
+            return $"exception {ex.GetType().Name}: {ex.Message}; client={WebSocketCloseInfo.Describe(client)} master={WebSocketCloseInfo.Describe(master)}";
+        }
     }
 
-    private static async Task PumpAsync(WebSocket from, WebSocket to, CancellationToken ct)
+    private static async Task<string> PumpAsync(WebSocket from, WebSocket to, string direction, CancellationToken ct)
     {
         var buffer = new byte[256 * 1024];
-        while (!ct.IsCancellationRequested && from.State == WebSocketState.Open && to.State == WebSocketState.Open)
+        try
         {
-            var result = await from.ReceiveAsync(buffer, ct).ConfigureAwait(false);
-            if (result.MessageType == WebSocketMessageType.Close)
-                break;
-            if (result.MessageType != WebSocketMessageType.Binary)
+            while (!ct.IsCancellationRequested && from.State == WebSocketState.Open && to.State == WebSocketState.Open)
             {
-                // Drain non-binary (should not happen after pairing).
-                while (!result.EndOfMessage)
-                    result = await from.ReceiveAsync(buffer, ct).ConfigureAwait(false);
-                continue;
-            }
+                var result = await from.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    return $"{direction} closed by peer ({WebSocketCloseInfo.Describe(from)})";
+                }
 
-            using var ms = new MemoryStream();
-            ms.Write(buffer, 0, result.Count);
-            while (!result.EndOfMessage)
-            {
-                result = await from.ReceiveAsync(buffer, ct).ConfigureAwait(false);
                 if (result.MessageType != WebSocketMessageType.Binary)
-                    break;
+                {
+                    // Drain non-binary (should not happen after pairing).
+                    while (!result.EndOfMessage)
+                        result = await from.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                using var ms = new MemoryStream();
                 ms.Write(buffer, 0, result.Count);
+                while (!result.EndOfMessage)
+                {
+                    result = await from.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+                    if (result.MessageType != WebSocketMessageType.Binary)
+                        break;
+                    ms.Write(buffer, 0, result.Count);
+                }
+
+                var payload = ms.ToArray();
+                await to.SendAsync(payload, WebSocketMessageType.Binary, true, ct).ConfigureAwait(false);
             }
 
-            var payload = ms.ToArray();
-            await to.SendAsync(payload, WebSocketMessageType.Binary, true, ct).ConfigureAwait(false);
+            return $"{direction} stopped (from={from.State}, to={to.State}, " +
+                   $"fromClose={WebSocketCloseInfo.Describe(from)}, toClose={WebSocketCloseInfo.Describe(to)})";
+        }
+        catch (OperationCanceledException)
+        {
+            return $"{direction} cancelled";
+        }
+        catch (WebSocketException ex)
+        {
+            return $"{direction} WebSocketException: {ex.Message} " +
+                   $"(from={WebSocketCloseInfo.Describe(from)}, to={WebSocketCloseInfo.Describe(to)})";
+        }
+        catch (Exception ex)
+        {
+            return $"{direction} {ex.GetType().Name}: {ex.Message}";
         }
     }
 
