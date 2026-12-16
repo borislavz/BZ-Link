@@ -28,6 +28,8 @@ public partial class MainWindow : Window
         _cts = new CancellationTokenSource();
         FirewallHelper.EnsureOnStartup(_sessionPort, ProtocolConstants.DiscoveryPort);
 
+        RefreshAddresses();
+
         try
         {
             _discovery = new DiscoveryResponder(_sessionPort);
@@ -35,7 +37,7 @@ public partial class MainWindow : Window
             await _discovery.StartAsync(_cts.Token);
             await _lanServer.StartAsync(_cts.Token);
             _lanServer.FpsUpdated += OnFpsUpdated;
-            StatusText.Text = "LAN listening. Registering pairing code…";
+            StatusText.Text = "Listening for LAN / Tailscale. Registering pairing code…";
         }
         catch (Exception ex)
         {
@@ -43,6 +45,14 @@ public partial class MainWindow : Window
         }
 
         _ = RunPairingAsync();
+    }
+
+    private void RefreshAddresses()
+    {
+        var addrs = LocalAddresses.FormatForDisplay(_sessionPort);
+        AddressesText.Text = addrs.Count == 0
+            ? $"Direct connect: this PC on port {_sessionPort} (no non-loopback IPv4 yet)."
+            : "Direct / Tailscale:\n" + string.Join("\n", addrs);
     }
 
     private void OnFpsUpdated(double fps) =>

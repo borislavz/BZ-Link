@@ -44,8 +44,10 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 ## Use
 
-1. On the remote PC, run **BzLink.Client** and note the **4-digit** code.
-2. Open **BZ Link Master** on Android. Top bar order: **Code**, **Enter**, **codec**. Tap Enter to connect.
+1. On the remote PC, run **BzLink.Client** and note the **4-digit** code (or the Tailscale/LAN address shown under the code).
+2. Open **BZ Link Master** on Android.
+   - **Internet:** top bar **Code** → **Enter** (Fly broker).
+   - **LAN / Tailscale:** on the home screen enter host (Tailscale IP or MagicDNS) + port **19500** → **Connect direct** (no code). Phone and Client must share a Tailscale account or LAN.
 3. Virtual cursor starts centered. Finger drag moves it **relatively** (never jumps under the finger). Tap anywhere = left click at the cursor; long-press = right click at the cursor. Free drag never holds a mouse button. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom.
 4. Clipboard: copy icon sends Android clipboard → Client; paste icon fetches Client clipboard → Android.
 5. **Disconnect** sends a clean `Disconnect`; **Exit** closes the app.
@@ -66,4 +68,4 @@ android/Master/
 
 ## Out of scope (this MVP)
 
-Play Store listing, VP9/AV1 decode, LAN discovery, rewriting Windows Client/Master.
+Play Store listing, VP9/AV1 decode, UDP LAN discovery on Android, rewriting Windows Client/Master.

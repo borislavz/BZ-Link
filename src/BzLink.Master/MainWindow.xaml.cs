@@ -86,8 +86,8 @@ public partial class MainWindow : Window
                 _clients.Add(new ClientListItem(c));
 
             StatusText.Text = _clients.Count == 0
-                ? "No clients found (UDP broadcast). Same LAN + Client firewall? Or type Client IP in Host (port 19500) and Connect."
-                : $"Found {_clients.Count} client(s). Double-click or select and Connect.";
+                ? "No clients found (UDP broadcast). Same LAN + Client firewall? Or type Tailscale/LAN IP in Host (port 19500) → Connect direct."
+                : $"Found {_clients.Count} client(s). Double-click or select and Connect direct.";
 
         }
         catch (Exception ex)
@@ -292,6 +292,8 @@ public partial class MainWindow : Window
         ConnectButton.IsEnabled = idle;
         PairButton.IsEnabled = idle;
         CodeBox.IsEnabled = idle;
+        HostBox.IsEnabled = idle;
+        PortBox.IsEnabled = idle;
         CodecBox.IsEnabled = !connecting; // allow mid-session codec changes
         DisconnectButton.IsEnabled = _connected || connecting;
         RefreshButton.IsEnabled = idle;

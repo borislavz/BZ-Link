@@ -43,17 +43,25 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Broker WebSocket remote session matching Windows BzLink.Master.RemoteSession
- * ConnectWithCodeAsync + framed binary protocol.
+ * Remote session matching Windows BzLink.Master.RemoteSession:
+ * broker WebSocket (ConnectWithCode) or direct TCP (LAN / Tailscale).
  */
 class RemoteSession(
     private val decoder: FrameDecoder = FrameDecoderRouter(),
     preferredCodec: ScreenCodec = ScreenCodec.Jpeg,
 ) {
+    private enum class Mode { None, Tcp, WebSocket }
+
     @Volatile
     var preferredCodec: ScreenCodec = preferredCodec
         private set
@@ -64,7 +72,12 @@ class RemoteSession(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
+    @Volatile
+    private var mode = Mode.None
     private var webSocket: WebSocket? = null
+    private var tcpSocket: Socket? = null
+    private var tcpInput: InputStream? = null
+    private var tcpOutput: OutputStream? = null
     private val paired = AtomicBoolean(false)
     private val sessionActive = AtomicBoolean(false)
     private var receiveJob: Job? = null
@@ -89,6 +102,41 @@ class RemoteSession(
         private set
     var screenHeight: Int = 0
         private set
+
+    /**
+     * Direct TCP connect to Client (LAN IP, Tailscale IP, or MagicDNS hostname).
+     * No pairing code — Client must be listening on [port] (default 19500).
+     */
+    suspend fun connectDirect(hostRaw: String, port: Int = ProtocolConstants.SESSION_PORT) {
+        disconnect()
+        val host = hostRaw.trim()
+        require(host.isNotEmpty()) { "Enter a host or Tailscale IP." }
+        require(port in 1..65535) { "Invalid port." }
+
+        _status.value = "Connecting to $host:$port…"
+        paired.set(false)
+        sessionActive.set(false)
+
+        try {
+            val sock = Socket()
+            sock.tcpNoDelay = true
+            sock.connect(InetSocketAddress(host, port), 15_000)
+            sock.soTimeout = 0
+            tcpSocket = sock
+            tcpInput = BufferedInputStream(sock.getInputStream())
+            tcpOutput = BufferedOutputStream(sock.getOutputStream())
+            mode = Mode.Tcp
+
+            completeHandshakeTcp()
+            _connected.value = true
+            receiveJob = scope.launch { receiveLoopTcp() }
+        } catch (t: Throwable) {
+            cleanupTransport()
+            _connected.value = false
+            _status.value = "Connect failed: ${t.message}"
+            throw t
+        }
+    }
 
     suspend fun connectWithCode(brokerWsUrl: String, codeRaw: String) {
         disconnect()
@@ -136,6 +184,7 @@ class RemoteSession(
         val request = Request.Builder().url(brokerWsUrl).build()
         val ws = client.newWebSocket(request, listener)
         webSocket = ws
+        mode = Mode.WebSocket
 
         try {
             opened.await()
@@ -165,18 +214,34 @@ class RemoteSession(
                 }
             }
 
-            completeHandshake()
+            completeHandshakeWs()
             _connected.value = true
-            receiveJob = scope.launch { receiveLoop() }
+            receiveJob = scope.launch { receiveLoopWs() }
         } catch (t: Throwable) {
-            cleanupSocket()
+            cleanupTransport()
             _connected.value = false
             _status.value = "Pairing failed: ${t.message}"
             throw t
         }
     }
 
-    private suspend fun completeHandshake() {
+    private suspend fun completeHandshakeTcp() {
+        val input = tcpInput ?: throw IllegalStateException("Not connected.")
+        val frame = withContext(Dispatchers.IO) { FramedMessage.read(input) }
+            ?: throw IllegalStateException("Client closed before Hello.")
+        val (type, payload) = frame
+        if (type != MessageType.Hello) {
+            throw IllegalStateException("Client did not send Hello.")
+        }
+        applyHello(payload)
+        val ack = HelloAckMessage(true, preferredCodec, "ok")
+        sendRaw(MessageType.HelloAck, ack.encode())
+        sessionActive.set(true)
+        _status.value =
+            "Connected to $machineName (${screenWidth}x$screenHeight), codec $preferredCodec"
+    }
+
+    private suspend fun completeHandshakeWs() {
         while (true) {
             when (val ev = inbound.receive()) {
                 is WsEvent.Binary -> {
@@ -184,11 +249,7 @@ class RemoteSession(
                     if (type != MessageType.Hello) {
                         throw IllegalStateException("Client did not send Hello.")
                     }
-                    val hello = HelloMessage.decode(payload)
-                    machineName = hello.machineName
-                    screenWidth = hello.screenWidth
-                    screenHeight = hello.screenHeight
-
+                    applyHello(payload)
                     val ack = HelloAckMessage(true, preferredCodec, "ok")
                     sendRaw(MessageType.HelloAck, ack.encode())
                     sessionActive.set(true)
@@ -203,7 +264,48 @@ class RemoteSession(
         }
     }
 
-    private suspend fun receiveLoop() {
+    private fun applyHello(payload: ByteArray) {
+        val hello = HelloMessage.decode(payload)
+        machineName = hello.machineName
+        screenWidth = hello.screenWidth
+        screenHeight = hello.screenHeight
+    }
+
+    private suspend fun receiveLoopTcp() {
+        val input = tcpInput ?: return
+        try {
+            while (scope.isActive) {
+                val frame = withContext(Dispatchers.IO) { FramedMessage.read(input) } ?: break
+                val (type, payload) = frame
+                when (type) {
+                    MessageType.Frame -> {
+                        val msg = FrameMessage.decode(payload)
+                        val bitmap = withContext(Dispatchers.Default) {
+                            decoder.decode(msg)
+                        }
+                        if (bitmap != null) {
+                            _frame.emit(bitmap)
+                        }
+                    }
+                    MessageType.Clipboard -> {
+                        _clipboard.emit(ClipboardMessage.decode(payload).text)
+                    }
+                    MessageType.Disconnect -> break
+                    else -> Unit
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "TCP session receive ended", t)
+            _status.value = "Session error: ${t.message}"
+        } finally {
+            sessionActive.set(false)
+            _connected.value = false
+            _status.value = "Disconnected"
+            cleanupTransport()
+        }
+    }
+
+    private suspend fun receiveLoopWs() {
         try {
             while (scope.isActive) {
                 when (val ev = inbound.receive()) {
@@ -237,7 +339,7 @@ class RemoteSession(
             sessionActive.set(false)
             _connected.value = false
             _status.value = "Disconnected"
-            cleanupSocket()
+            cleanupTransport()
         }
     }
 
@@ -278,7 +380,7 @@ class RemoteSession(
         }
         receiveJob?.cancel()
         receiveJob = null
-        cleanupSocket()
+        cleanupTransport()
         sessionActive.set(false)
         paired.set(false)
         _connected.value = false
@@ -286,26 +388,46 @@ class RemoteSession(
     }
 
     private suspend fun sendRaw(type: MessageType, payload: ByteArray) {
-        val ws = webSocket ?: throw IllegalStateException("Not connected.")
         if (!sessionActive.get() && type != MessageType.HelloAck && type != MessageType.Disconnect) {
-            // Allow HelloAck during handshake; require active session for input/clipboard.
             if (type == MessageType.Clipboard || type == MessageType.ClipboardRequest) {
                 throw IllegalStateException("Session not active.")
             }
         }
-        val frame = FramedMessage.encode(type, payload)
-        sendMutex.withLock {
-            val ok = ws.send(ByteString.of(*frame))
-            if (!ok) throw IllegalStateException("WebSocket send failed (buffer full or closed).")
+        when (mode) {
+            Mode.Tcp -> {
+                val out = tcpOutput ?: throw IllegalStateException("Not connected.")
+                sendMutex.withLock {
+                    withContext(Dispatchers.IO) {
+                        FramedMessage.write(out, type, payload)
+                    }
+                }
+            }
+            Mode.WebSocket -> {
+                val ws = webSocket ?: throw IllegalStateException("Not connected.")
+                val frame = FramedMessage.encode(type, payload)
+                sendMutex.withLock {
+                    val ok = ws.send(ByteString.of(*frame))
+                    if (!ok) throw IllegalStateException("WebSocket send failed (buffer full or closed).")
+                }
+            }
+            Mode.None -> throw IllegalStateException("Not connected.")
         }
     }
 
-    private fun cleanupSocket() {
+    private fun cleanupTransport() {
         try {
             webSocket?.close(1000, "bye")
         } catch (_: Throwable) {
         }
         webSocket = null
+        try {
+            tcpSocket?.close()
+        } catch (_: Throwable) {
+        }
+        tcpSocket = null
+        tcpInput = null
+        tcpOutput = null
+        mode = Mode.None
         while (inbound.tryReceive().isSuccess) {
             // drain
         }

@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bzlink.master.input.WindowsVkMapper
 import com.bzlink.master.protocol.MouseButtonKind
+import com.bzlink.master.protocol.ProtocolConstants
 import com.bzlink.master.protocol.ScreenCodec
 import com.bzlink.master.session.RemoteSession
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +19,8 @@ import kotlinx.coroutines.launch
 
 data class SessionUiState(
     val code: String = "",
+    val host: String = "",
+    val port: String = ProtocolConstants.SESSION_PORT.toString(),
     val status: String = "",
     val connected: Boolean = false,
     val connecting: Boolean = false,
@@ -34,12 +37,23 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
     private val brokerUrl: String = RemoteSession.DefaultBrokerUrl
     private var session: RemoteSession? = null
 
-    private val _ui = MutableStateFlow(SessionUiState(status = "Enter the 4-digit Client code."))
+    private val _ui = MutableStateFlow(
+        SessionUiState(status = "Enter a 4-digit code, or Tailscale/LAN host + Connect direct."),
+    )
     val ui: StateFlow<SessionUiState> = _ui.asStateFlow()
 
     fun onCodeChanged(value: String) {
         val filtered = value.filter { it.isDigit() }.take(4)
         _ui.value = _ui.value.copy(code = filtered)
+    }
+
+    fun onHostChanged(value: String) {
+        _ui.value = _ui.value.copy(host = value.trim())
+    }
+
+    fun onPortChanged(value: String) {
+        val filtered = value.filter { it.isDigit() }.take(5)
+        _ui.value = _ui.value.copy(port = filtered)
     }
 
     fun onCodecSelected(codec: ScreenCodec) {
@@ -80,6 +94,41 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                     connected = false,
                     frame = null,
                     status = "Pairing failed: ${t.message}",
+                )
+            }
+        }
+    }
+
+    fun connectDirect() {
+        if (_ui.value.connecting || _ui.value.connected) return
+        val host = _ui.value.host.trim()
+        val portText = _ui.value.port.trim()
+        val port = portText.toIntOrNull() ?: ProtocolConstants.SESSION_PORT
+        if (host.isEmpty()) {
+            _ui.value = _ui.value.copy(status = "Enter Tailscale IP, MagicDNS name, or LAN host.")
+            return
+        }
+        viewModelScope.launch {
+            _ui.value = _ui.value.copy(connecting = true, status = "Connecting to $host:$port…")
+            val s = RemoteSession(preferredCodec = _ui.value.selectedCodec)
+            session = s
+            collectSession(s)
+            try {
+                s.connectDirect(host, port)
+                _ui.value = _ui.value.copy(
+                    connecting = false,
+                    connected = true,
+                    screenWidth = s.screenWidth,
+                    screenHeight = s.screenHeight,
+                    status = s.status.value,
+                )
+            } catch (t: Throwable) {
+                session = null
+                _ui.value = _ui.value.copy(
+                    connecting = false,
+                    connected = false,
+                    frame = null,
+                    status = "Connect failed: ${t.message}",
                 )
             }
         }

@@ -78,8 +78,11 @@ fun MasterApp(viewModel: SessionViewModel) {
         MasterScreen(
             state = state,
             onCodeChanged = viewModel::onCodeChanged,
+            onHostChanged = viewModel::onHostChanged,
+            onPortChanged = viewModel::onPortChanged,
             onCodecSelected = viewModel::onCodecSelected,
             onConnect = viewModel::connect,
+            onConnectDirect = viewModel::connectDirect,
             onDisconnect = viewModel::disconnect,
             onToggleKeyboard = viewModel::toggleKeyboard,
             onClipToRemote = viewModel::sendClipboardToRemote,
@@ -96,8 +99,11 @@ fun MasterApp(viewModel: SessionViewModel) {
 fun MasterScreen(
     state: SessionUiState,
     onCodeChanged: (String) -> Unit,
+    onHostChanged: (String) -> Unit,
+    onPortChanged: (String) -> Unit,
     onCodecSelected: (ScreenCodec) -> Unit,
     onConnect: () -> Unit,
+    onConnectDirect: () -> Unit,
     onDisconnect: () -> Unit,
     onToggleKeyboard: () -> Unit,
     onClipToRemote: () -> Unit,
@@ -337,11 +343,97 @@ fun MasterScreen(
                     horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
-                        "Enter the Client 4-digit code, choose a codec, then tap Enter.",
+                        "Internet: enter the Client 4-digit code above, choose a codec, then tap Enter.",
                         color = Muted,
                         fontSize = 14.sp,
                     )
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        "LAN / Tailscale (no code)",
+                        color = Fg,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "Phone and Client PC must be on the same Tailscale account (or same LAN). Enter the Client Tailscale IP or MagicDNS name from the Client window.",
+                        color = Muted,
+                        fontSize = 12.sp,
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BasicTextField(
+                            value = state.host,
+                            onValueChange = onHostChanged,
+                            singleLine = true,
+                            enabled = !state.connecting,
+                            textStyle = TextStyle(color = Fg, fontSize = 14.sp),
+                            cursorBrush = SolidColor(Accent),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Next,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(Panel, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (state.host.isEmpty()) {
+                                        Text("Host / Tailscale IP", color = Muted, fontSize = 13.sp)
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                        BasicTextField(
+                            value = state.port,
+                            onValueChange = onPortChanged,
+                            singleLine = true,
+                            enabled = !state.connecting,
+                            textStyle = TextStyle(
+                                color = Fg,
+                                fontSize = 14.sp,
+                                fontFamily = FontFamily.Monospace,
+                                textAlign = TextAlign.Center,
+                            ),
+                            cursorBrush = SolidColor(Accent),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Go,
+                            ),
+                            keyboardActions = KeyboardActions(onGo = { onConnectDirect() }),
+                            modifier = Modifier
+                                .width(88.dp)
+                                .background(Panel, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            decorationBox = { inner ->
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (state.port.isEmpty()) {
+                                        Text("Port", color = Muted, fontSize = 13.sp)
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = onConnectDirect,
+                        enabled = !state.connecting && state.host.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            if (state.connecting) "Connecting…" else "Connect direct",
+                            color = Fg,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         "Broker: wss://bz-link.fly.dev/ws",
                         color = Muted.copy(alpha = 0.7f),

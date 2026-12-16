@@ -39,11 +39,12 @@ $env:BZLINK_BROKER = "wss://your-app.fly.dev/ws"
 
 Default in builds: `wss://bz-link.fly.dev/ws`.
 
-## LAN fallback
+## LAN / Tailscale direct connect
 
-- Client still advertises via UDP **19501** and accepts TCP **19500**.
-- Master: **Refresh LAN** or **Connect LAN** with host/IP + port.
-- Broadcast discovery does not cross routers; use pairing for internet.
+- Client listens on TCP **19500** (`0.0.0.0`) and shows local / Tailscale IPs in its window. UDP discovery (**19501**) remains for same-subnet LAN only — it does **not** cross Tailscale `/32` links.
+- Windows Master: type Tailscale IP, MagicDNS name, or LAN IP in **Host**, port **19500**, click **Connect direct** (no pairing code).
+- Android Master: on the home screen, enter host + port → **Connect direct**. Same Tailscale account (or same LAN) required on phone and Client PC.
+- Fly **4-digit code** pairing stays available for internet without Tailscale.
 
 ## Solution layout
 
