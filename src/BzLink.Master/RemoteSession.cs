@@ -44,6 +44,7 @@ internal sealed class RemoteSession : IAsyncDisposable
     public event Action<BitmapSource>? FrameReceived;
     public event Action<string>? StatusChanged;
     public event Action? Disconnected;
+    public event Action<string>? ClipboardReceived;
 
     public async Task ConnectAsync(string host, int port, CancellationToken ct = default)
     {
@@ -213,6 +214,13 @@ internal sealed class RemoteSession : IAsyncDisposable
             return true;
         }
 
+        if (msg.Type == MessageType.Clipboard)
+        {
+            var clip = ClipboardMessage.Decode(msg.Payload);
+            ClipboardReceived?.Invoke(clip.Text);
+            return true;
+        }
+
         return msg.Type != MessageType.Disconnect;
     }
 
@@ -252,6 +260,12 @@ internal sealed class RemoteSession : IAsyncDisposable
         // Keep the full connection status (machine / resolution / FPS); only refresh codec in-place.
         PublishConnectionStatus();
     }
+
+    public Task SendClipboardAsync(string text) =>
+        SendAsync(MessageType.Clipboard, new ClipboardMessage(text ?? "").Encode());
+
+    public Task RequestClipboardAsync() =>
+        SendAsync(MessageType.ClipboardRequest, Array.Empty<byte>());
 
     private static ScreenCodec NormalizeCodec(ScreenCodec value) =>
         value is ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1

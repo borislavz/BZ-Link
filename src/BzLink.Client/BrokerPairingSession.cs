@@ -108,7 +108,21 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
             StatusChanged?.Invoke($"Streaming with {ack.Codec}…");
             var injector = new InputInjector(ox, oy, width, height);
             var codecSwitch = new CodecSwitch();
-            var inputTask = ReadInputLoopAsync(channel, injector, codecSwitch, sessionCts);
+            var sendLock = new SemaphoreSlim(1, 1);
+            async Task WriteAsync(MessageType type, ReadOnlyMemory<byte> payload, CancellationToken token)
+            {
+                await sendLock.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    await channel.WriteAsync(type, payload, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    sendLock.Release();
+                }
+            }
+
+            var inputTask = ReadInputLoopAsync(channel, injector, codecSwitch, WriteAsync, sessionCts);
             var streamTask = FrameStreamer.StreamAsync(
                 _capture,
                 ack.Codec,
@@ -117,7 +131,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
                 height,
                 maxWidth: 1280,
                 fps: 6,
-                (frame, token) => channel.WriteAsync(MessageType.Frame, frame.Encode(), token),
+                (frame, token) => WriteAsync(MessageType.Frame, frame.Encode(), token),
                 ct,
                 fps => FpsUpdated?.Invoke(fps));
             await Task.WhenAny(inputTask, streamTask).ConfigureAwait(false);
@@ -144,6 +158,7 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
         WebSocketChannel channel,
         InputInjector injector,
         CodecSwitch codecSwitch,
+        Func<MessageType, ReadOnlyMemory<byte>, CancellationToken, Task> writeAsync,
         CancellationTokenSource sessionCts)
     {
         var ct = sessionCts.Token;
@@ -186,6 +201,19 @@ internal sealed class BrokerPairingSession : IAsyncDisposable
                 {
                     var m = SetCodecMessage.Decode(msg.Value.Payload);
                     codecSwitch.Request(m.Codec);
+                    break;
+                }
+                case MessageType.Clipboard:
+                {
+                    var clip = ClipboardMessage.Decode(msg.Value.Payload);
+                    ClipboardBridge.SetText(clip.Text);
+                    break;
+                }
+                case MessageType.ClipboardRequest:
+                {
+                    var text = ClipboardBridge.GetText();
+                    await writeAsync(MessageType.Clipboard, new ClipboardMessage(text).Encode(), ct)
+                        .ConfigureAwait(false);
                     break;
                 }
                 case MessageType.Disconnect:

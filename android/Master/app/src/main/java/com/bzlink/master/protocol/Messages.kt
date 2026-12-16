@@ -144,3 +144,25 @@ data class KeyEventMessage(val virtualKey: UShort, val isDown: Boolean) {
 data class SetCodecMessage(val codec: ScreenCodec) {
     fun encode(): ByteArray = byteArrayOf(codec.id)
 }
+
+/** Bidirectional UTF-8 text clipboard (frame payload = raw UTF-8). */
+data class ClipboardMessage(val text: String) {
+    fun encode(): ByteArray {
+        val bytes = text.toByteArray(StandardCharsets.UTF_8)
+        require(bytes.size <= ProtocolConstants.MAX_CLIPBOARD_UTF8_BYTES) {
+            "Clipboard text too large: ${bytes.size}"
+        }
+        return bytes
+    }
+
+    companion object {
+        fun decode(data: ByteArray): ClipboardMessage {
+            val slice = if (data.size > ProtocolConstants.MAX_CLIPBOARD_UTF8_BYTES) {
+                data.copyOf(ProtocolConstants.MAX_CLIPBOARD_UTF8_BYTES)
+            } else {
+                data
+            }
+            return ClipboardMessage(String(slice, StandardCharsets.UTF_8))
+        }
+    }
+}

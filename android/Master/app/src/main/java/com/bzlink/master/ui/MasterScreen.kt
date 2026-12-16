@@ -23,20 +23,27 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -56,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bzlink.master.BuildConfig
 import com.bzlink.master.protocol.MouseButtonKind
+import com.bzlink.master.protocol.ScreenCodec
 
 private val Bg = Color(0xFF1E1F22)
 private val Panel = Color(0xFF111214)
@@ -70,9 +78,12 @@ fun MasterApp(viewModel: SessionViewModel) {
         MasterScreen(
             state = state,
             onCodeChanged = viewModel::onCodeChanged,
+            onCodecSelected = viewModel::onCodecSelected,
             onConnect = viewModel::connect,
             onDisconnect = viewModel::disconnect,
             onToggleKeyboard = viewModel::toggleKeyboard,
+            onClipToRemote = viewModel::sendClipboardToRemote,
+            onClipFromRemote = viewModel::requestClipboardFromRemote,
             onMove = viewModel::sendMouseMove,
             onButton = { x, y, down, button -> viewModel.sendMouseButton(x, y, down, button) },
             onWheel = viewModel::sendMouseWheel,
@@ -85,9 +96,12 @@ fun MasterApp(viewModel: SessionViewModel) {
 fun MasterScreen(
     state: SessionUiState,
     onCodeChanged: (String) -> Unit,
+    onCodecSelected: (ScreenCodec) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onToggleKeyboard: () -> Unit,
+    onClipToRemote: () -> Unit,
+    onClipFromRemote: () -> Unit,
     onMove: (Int, Int) -> Unit,
     onButton: (Int, Int, Boolean, MouseButtonKind) -> Unit,
     onWheel: (Int, Int, Int) -> Unit,
@@ -96,6 +110,7 @@ fun MasterScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val keyFocus = remember { FocusRequester() }
     val activity = LocalContext.current as? Activity
+    var codecMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.showKeyboard, state.connected) {
         if (state.connected && state.showKeyboard) {
@@ -116,24 +131,25 @@ fun MasterScreen(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = "BZ Link",
                 color = Fg,
-                fontSize = 20.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.weight(1f))
+
+            // Order: Code, Enter/connect, then codec selection.
             if (!state.connected) {
-                // Code + Enter sit left of the far-right Exit button.
                 BasicTextField(
                     value = state.code,
                     onValueChange = onCodeChanged,
                     singleLine = true,
                     textStyle = TextStyle(
                         color = Fg,
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                         fontFamily = FontFamily.Monospace,
                         textAlign = TextAlign.Center,
                     ),
@@ -144,13 +160,13 @@ fun MasterScreen(
                     ),
                     keyboardActions = KeyboardActions(onGo = { onConnect() }),
                     modifier = Modifier
-                        .width(100.dp)
+                        .width(88.dp)
                         .background(Panel, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.Center) {
                             if (state.code.isEmpty()) {
-                                Text("Code", color = Muted, fontSize = 14.sp)
+                                Text("Code", color = Muted, fontSize = 13.sp)
                             }
                             inner()
                         }
@@ -162,7 +178,7 @@ fun MasterScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = Accent),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     if (state.connecting) {
                         Text("…", color = Fg, fontSize = 16.sp)
@@ -171,11 +187,48 @@ fun MasterScreen(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
                             contentDescription = "Connect",
                             tint = Fg,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
-            } else {
+            }
+
+            Box {
+                TextButton(
+                    onClick = { codecMenuOpen = true },
+                    enabled = !state.connecting,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(state.selectedCodec.name.uppercase(), color = Fg, fontSize = 12.sp)
+                }
+                DropdownMenu(
+                    expanded = codecMenuOpen,
+                    onDismissRequest = { codecMenuOpen = false },
+                ) {
+                    listOf(
+                        ScreenCodec.Jpeg,
+                        ScreenCodec.Vp8,
+                        ScreenCodec.Vp9,
+                        ScreenCodec.Av1,
+                    ).forEach { codec ->
+                        DropdownMenuItem(
+                            text = { Text(codec.name.uppercase()) },
+                            onClick = {
+                                codecMenuOpen = false
+                                onCodecSelected(codec)
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (state.connected) {
+                IconButton(onClick = onClipToRemote) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Send clipboard to Client", tint = Fg)
+                }
+                IconButton(onClick = onClipFromRemote) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = "Fetch Client clipboard", tint = Fg)
+                }
                 IconButton(onClick = onToggleKeyboard) {
                     Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)
                 }
@@ -183,7 +236,7 @@ fun MasterScreen(
                     Icon(Icons.Default.LinkOff, contentDescription = "Disconnect", tint = Fg)
                 }
             }
-            // Far-right square Exit (closes the app).
+
             Button(
                 onClick = {
                     if (state.connected) onDisconnect()
@@ -192,13 +245,13 @@ fun MasterScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = Panel),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(0.dp),
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(44.dp),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ExitToApp,
                     contentDescription = "Exit",
                     tint = Fg,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -278,7 +331,7 @@ fun MasterScreen(
                     horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
-                        "Enter the Client 4-digit code in the top bar, then tap Enter.",
+                        "Enter the Client 4-digit code, choose a codec, then tap Enter.",
                         color = Muted,
                         fontSize = 14.sp,
                     )
@@ -287,6 +340,12 @@ fun MasterScreen(
                         "Broker: wss://bz-link.fly.dev/ws",
                         color = Muted.copy(alpha = 0.7f),
                         fontSize = 12.sp,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "JPEG is recommended on Android (VP8/VP9/AV1 decode not shipped yet).",
+                        color = Muted.copy(alpha = 0.7f),
+                        fontSize = 11.sp,
                     )
                 }
             }

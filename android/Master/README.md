@@ -2,7 +2,7 @@
 
 Kotlin / Jetpack Compose controller app. Enter the Client’s **4-digit pairing code**, connect through the Fly.io broker (`wss://bz-link.fly.dev/ws`), view JPEG screen frames full-screen, and send tap / drag / scroll / keyboard input.
 
-Uses the same Master↔Client session protocol as the Windows WPF Master (broker JSON hello → framed binary Hello / HelloAck / Frame / Mouse* / KeyEvent / Disconnect). MVP requests **JPEG** in `HelloAck`. Frame decode is isolated behind `FrameDecoder` (`JpegDecoder` now; VP9/AV1 stubs for later).
+Uses the same Master↔Client session protocol as the Windows WPF Master (broker JSON hello → framed binary Hello / HelloAck / Frame / Mouse* / KeyEvent / Clipboard / ClipboardRequest / Disconnect). Default HelloAck codec is **JPEG** (Android decode); codec can be switched from the top bar. Frame decode is isolated behind `FrameDecoder` (`JpegDecoder` now; VP9/AV1 stubs for later).
 
 ## Requirements
 
@@ -45,9 +45,10 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 ## Use
 
 1. On the remote PC, run **BzLink.Client** and note the **4-digit** code.
-2. Open **BZ Link Master** on Android, enter the code, tap the **Enter** button (far right).
-3. Virtual cursor starts centered. Finger drag moves it **relatively** (never jumps under the finger). Tap anywhere = left click at the cursor; long-press = right click at the cursor. Free drag never holds a mouse button. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom. Keyboard icon opens the soft keyboard for typing.
-4. **Disconnect** sends a clean `Disconnect` and closes the WebSocket.
+2. Open **BZ Link Master** on Android. Top bar order: **Code**, **Enter**, **codec**. Tap Enter to connect.
+3. Virtual cursor starts centered. Finger drag moves it **relatively** (never jumps under the finger). Tap anywhere = left click at the cursor; long-press = right click at the cursor. Free drag never holds a mouse button. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom.
+4. Clipboard: copy icon sends Android clipboard → Client; paste icon fetches Client clipboard → Android.
+5. **Disconnect** sends a clean `Disconnect`; **Exit** closes the app.
 
 Override broker URL at build time by editing `DEFAULT_BROKER_WS` in `app/build.gradle.kts` (or set the constant used by `RemoteSession`).
 

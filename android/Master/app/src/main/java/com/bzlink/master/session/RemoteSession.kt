@@ -5,6 +5,7 @@ import android.util.Log
 import com.bzlink.master.codec.FrameDecoder
 import com.bzlink.master.codec.FrameDecoderRouter
 import com.bzlink.master.protocol.BrokerProtocol
+import com.bzlink.master.protocol.ClipboardMessage
 import com.bzlink.master.protocol.FrameMessage
 import com.bzlink.master.protocol.FramedMessage
 import com.bzlink.master.protocol.HelloAckMessage
@@ -17,6 +18,7 @@ import com.bzlink.master.protocol.MouseMoveMessage
 import com.bzlink.master.protocol.MouseWheelMessage
 import com.bzlink.master.protocol.ProtocolConstants
 import com.bzlink.master.protocol.ScreenCodec
+import com.bzlink.master.protocol.SetCodecMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,8 +52,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class RemoteSession(
     private val decoder: FrameDecoder = FrameDecoderRouter(),
-    private val preferredCodec: ScreenCodec = ScreenCodec.Jpeg,
+    preferredCodec: ScreenCodec = ScreenCodec.Jpeg,
 ) {
+    @Volatile
+    var preferredCodec: ScreenCodec = preferredCodec
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sendMutex = Mutex()
     private val client = OkHttpClient.Builder()
@@ -74,6 +79,9 @@ class RemoteSession(
 
     private val _frame = MutableSharedFlow<Bitmap>(extraBufferCapacity = 1)
     val frames: SharedFlow<Bitmap> = _frame.asSharedFlow()
+
+    private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
 
     var machineName: String = ""
         private set
@@ -211,6 +219,9 @@ class RemoteSession(
                                     _frame.emit(bitmap)
                                 }
                             }
+                            MessageType.Clipboard -> {
+                                _clipboard.emit(ClipboardMessage.decode(payload).text)
+                            }
                             MessageType.Disconnect -> break
                             else -> Unit
                         }
@@ -241,6 +252,21 @@ class RemoteSession(
 
     suspend fun sendKey(virtualKey: UShort, isDown: Boolean) =
         sendRaw(MessageType.KeyEvent, KeyEventMessage(virtualKey, isDown).encode())
+
+    suspend fun sendClipboard(text: String) =
+        sendRaw(MessageType.Clipboard, ClipboardMessage(text).encode())
+
+    suspend fun requestClipboard() =
+        sendRaw(MessageType.ClipboardRequest, ByteArray(0))
+
+    suspend fun sendSetCodec(codec: ScreenCodec) {
+        preferredCodec = codec
+        sendRaw(MessageType.SetCodec, SetCodecMessage(codec).encode())
+        if (sessionActive.get() && machineName.isNotEmpty()) {
+            _status.value =
+                "Connected to $machineName (${screenWidth}x$screenHeight), codec $preferredCodec"
+        }
+    }
 
     suspend fun disconnect() {
         try {

@@ -199,3 +199,24 @@ public readonly record struct SetCodecMessage(ScreenCodec Codec)
             : new SetCodecMessage(ScreenCodec.Vp8);
     }
 }
+
+/// <summary>Bidirectional UTF-8 text clipboard (frame payload = raw UTF-8).</summary>
+public readonly record struct ClipboardMessage(string Text)
+{
+    public const int MaxUtf8Bytes = 1024 * 1024;
+
+    public byte[] Encode()
+    {
+        var bytes = Encoding.UTF8.GetBytes(Text ?? string.Empty);
+        if (bytes.Length > MaxUtf8Bytes)
+            throw new InvalidOperationException($"Clipboard text too large: {bytes.Length}");
+        return bytes;
+    }
+
+    public static ClipboardMessage Decode(ReadOnlySpan<byte> data)
+    {
+        if (data.Length > MaxUtf8Bytes)
+            data = data[..MaxUtf8Bytes];
+        return new ClipboardMessage(Encoding.UTF8.GetString(data));
+    }
+}

@@ -133,4 +133,4 @@ Capture/encode: Client uses **StretchBlt** straight to the encode size (not full
 
 ## Out of scope
 
-Auth beyond the short-lived code, E2E encryption, TURN/ICE direct peer, clipboard, file transfer.
+Auth beyond the short-lived code, E2E encryption, TURN/ICE direct peer, file transfer.

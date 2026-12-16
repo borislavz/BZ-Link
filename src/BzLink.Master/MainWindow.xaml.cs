@@ -34,14 +34,7 @@ public partial class MainWindow : Window
         {
             await DisposeSessionAsync();
             _session = new RemoteSession();
-            _session.FrameReceived += OnFrame;
-            _session.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
-            _session.Disconnected += () => Dispatcher.Invoke(() =>
-            {
-                _connected = false;
-                SetConnectedUi(connecting: false);
-                RemoteImage.Source = null;
-            });
+            WireSession(_session);
 
             _session.PreferredCodec = SelectedCodec();
             await _session.ConnectWithCodeAsync(_brokerUrl, code);
@@ -138,14 +131,7 @@ public partial class MainWindow : Window
         {
             await DisposeSessionAsync();
             _session = new RemoteSession();
-            _session.FrameReceived += OnFrame;
-            _session.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
-            _session.Disconnected += () => Dispatcher.Invoke(() =>
-            {
-                _connected = false;
-                SetConnectedUi(connecting: false);
-                RemoteImage.Source = null;
-            });
+            WireSession(_session);
 
             _session.PreferredCodec = SelectedCodec();
             await _session.ConnectAsync(host, port);
@@ -202,9 +188,62 @@ public partial class MainWindow : Window
         StatusText.Text = "Disconnected.";
     }
 
+    private void WireSession(RemoteSession session)
+    {
+        session.FrameReceived += OnFrame;
+        session.StatusChanged += s => Dispatcher.Invoke(() => StatusText.Text = s);
+        session.ClipboardReceived += text => Dispatcher.Invoke(() =>
+        {
+            try
+            {
+                Clipboard.SetText(text ?? string.Empty);
+                StatusText.Text = "Clipboard received from Client.";
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"Clipboard set failed: {ex.Message}";
+            }
+        });
+        session.Disconnected += () => Dispatcher.Invoke(() =>
+        {
+            _connected = false;
+            SetConnectedUi(connecting: false);
+            RemoteImage.Source = null;
+        });
+    }
+
     private void OnFrame(BitmapSource image)
     {
         Dispatcher.Invoke(() => RemoteImage.Source = image);
+    }
+
+    private async void ClipToRemote_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is null || !_connected) return;
+        try
+        {
+            var text = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty;
+            await _session.SendClipboardAsync(text);
+            StatusText.Text = "Clipboard sent to Client.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Clipboard send failed: {ex.Message}";
+        }
+    }
+
+    private async void ClipFromRemote_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is null || !_connected) return;
+        try
+        {
+            await _session.RequestClipboardAsync();
+            StatusText.Text = "Requested Client clipboard…";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Clipboard request failed: {ex.Message}";
+        }
     }
 
     private void SetConnectedUi(bool connecting)
@@ -216,6 +255,8 @@ public partial class MainWindow : Window
         CodecBox.IsEnabled = !connecting; // allow mid-session codec changes
         DisconnectButton.IsEnabled = _connected || connecting;
         RefreshButton.IsEnabled = idle;
+        ClipToRemoteButton.IsEnabled = _connected;
+        ClipFromRemoteButton.IsEnabled = _connected;
     }
 
     private async Task DisposeSessionAsync()

@@ -1,10 +1,15 @@
 package com.bzlink.master.ui
 
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bzlink.master.input.WindowsVkMapper
 import com.bzlink.master.protocol.MouseButtonKind
+import com.bzlink.master.protocol.ScreenCodec
 import com.bzlink.master.session.RemoteSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,11 +25,13 @@ data class SessionUiState(
     val screenWidth: Int = 0,
     val screenHeight: Int = 0,
     val showKeyboard: Boolean = false,
+    val selectedCodec: ScreenCodec = ScreenCodec.Jpeg,
 )
 
 class SessionViewModel(
+    app: Application,
     private val brokerUrl: String = RemoteSession.DefaultBrokerUrl,
-) : ViewModel() {
+) : AndroidViewModel(app) {
     private var session: RemoteSession? = null
 
     private val _ui = MutableStateFlow(SessionUiState(status = "Enter the 4-digit Client code."))
@@ -35,12 +42,26 @@ class SessionViewModel(
         _ui.value = _ui.value.copy(code = filtered)
     }
 
+    fun onCodecSelected(codec: ScreenCodec) {
+        _ui.value = _ui.value.copy(selectedCodec = codec)
+        val s = session
+        if (s != null && _ui.value.connected) {
+            viewModelScope.launch {
+                try {
+                    s.sendSetCodec(codec)
+                } catch (t: Throwable) {
+                    _ui.value = _ui.value.copy(status = "Codec switch failed: ${t.message}")
+                }
+            }
+        }
+    }
+
     fun connect() {
         val code = _ui.value.code
         if (_ui.value.connecting || _ui.value.connected) return
         viewModelScope.launch {
             _ui.value = _ui.value.copy(connecting = true, status = "Connecting to broker…")
-            val s = RemoteSession()
+            val s = RemoteSession(preferredCodec = _ui.value.selectedCodec)
             session = s
             collectSession(s)
             try {
@@ -82,6 +103,31 @@ class SessionViewModel(
         _ui.value = _ui.value.copy(showKeyboard = !_ui.value.showKeyboard)
     }
 
+    /** Push Android clipboard text to the Windows Client. */
+    fun sendClipboardToRemote() {
+        viewModelScope.launch {
+            val text = readLocalClipboard()
+            try {
+                session?.sendClipboard(text)
+                _ui.value = _ui.value.copy(status = "Clipboard sent to Client.")
+            } catch (t: Throwable) {
+                _ui.value = _ui.value.copy(status = "Clipboard send failed: ${t.message}")
+            }
+        }
+    }
+
+    /** Request Windows Client clipboard and apply it locally when it arrives. */
+    fun requestClipboardFromRemote() {
+        viewModelScope.launch {
+            try {
+                session?.requestClipboard()
+                _ui.value = _ui.value.copy(status = "Requested Client clipboard…")
+            } catch (t: Throwable) {
+                _ui.value = _ui.value.copy(status = "Clipboard request failed: ${t.message}")
+            }
+        }
+    }
+
     fun sendMouseMove(x: Int, y: Int) {
         viewModelScope.launch { session?.sendMouseMove(x, y) }
     }
@@ -121,6 +167,33 @@ class SessionViewModel(
                     prev.recycle()
                 }
             }
+        }
+        viewModelScope.launch {
+            s.clipboard.collect { text ->
+                writeLocalClipboard(text)
+                _ui.value = _ui.value.copy(status = "Clipboard received from Client.")
+            }
+        }
+    }
+
+    private fun clipboardManager(): ClipboardManager =
+        getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+    private fun readLocalClipboard(): String {
+        return try {
+            val clip = clipboardManager().primaryClip ?: return ""
+            if (clip.itemCount <= 0) return ""
+            clip.getItemAt(0).coerceToText(getApplication()).toString()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun writeLocalClipboard(text: String) {
+        try {
+            clipboardManager().setPrimaryClip(ClipData.newPlainText("BZ Link", text))
+        } catch (_: Throwable) {
+            // ignore
         }
     }
 
