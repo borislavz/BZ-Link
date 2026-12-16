@@ -16,6 +16,9 @@ internal sealed class ScreenCapture : IDisposable
     private int _bufH;
     private byte[]? _bgr;
     private ImageCodecInfo? _jpegEncoder;
+    private Bitmap? _jpegBitmap;
+    private int _jpegBmpW;
+    private int _jpegBmpH;
 
     public (int Width, int Height) GetVirtualScreenSize()
     {
@@ -52,7 +55,8 @@ internal sealed class ScreenCapture : IDisposable
             var (w, h) = CaptureScaled(maxWidth, out var bgr);
             var hash = FrameHash.Compute(bgr, w * h * 3);
 
-            using var bitmap = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+            EnsureJpegBitmap(w, h);
+            var bitmap = _jpegBitmap!;
             var rect = new Rectangle(0, 0, w, h);
             var data = bitmap.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
             try
@@ -91,7 +95,9 @@ internal sealed class ScreenCapture : IDisposable
         var screenDc = NativeMethods.GetDC(IntPtr.Zero);
         try
         {
-            NativeMethods.SetStretchBltMode(_memDc, NativeMethods.HALFTONE);
+            // COLORONCOLOR is much cheaper than HALFTONE and keeps capture usable when
+            // Task Scheduler / mmc keep the desktop dirty every tick.
+            NativeMethods.SetStretchBltMode(_memDc, NativeMethods.COLORONCOLOR);
             var ok = NativeMethods.StretchBlt(
                 _memDc, 0, 0, outW, outH,
                 screenDc, ox, oy, width, height,
@@ -168,6 +174,17 @@ internal sealed class ScreenCapture : IDisposable
         }
     }
 
+    private void EnsureJpegBitmap(int width, int height)
+    {
+        if (_jpegBitmap is not null && _jpegBmpW == width && _jpegBmpH == height)
+            return;
+
+        _jpegBitmap?.Dispose();
+        _jpegBitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+        _jpegBmpW = width;
+        _jpegBmpH = height;
+    }
+
     private void ReleaseScratch()
     {
         if (_memDc != IntPtr.Zero && _oldObj != IntPtr.Zero)
@@ -181,6 +198,10 @@ internal sealed class ScreenCapture : IDisposable
         _memDc = IntPtr.Zero;
         _bufW = 0;
         _bufH = 0;
+        _jpegBitmap?.Dispose();
+        _jpegBitmap = null;
+        _jpegBmpW = 0;
+        _jpegBmpH = 0;
     }
 
     private static ImageCodecInfo GetJpegEncoder()

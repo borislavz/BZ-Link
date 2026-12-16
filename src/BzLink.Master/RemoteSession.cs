@@ -27,6 +27,8 @@ internal sealed class RemoteSession : IAsyncDisposable
     private long _fpsWindowStart;
     private double _currentFps;
     private bool _sessionActive;
+    /// <summary>1 while a decoded frame is waiting for / being painted by the UI.</summary>
+    private int _framePaintPending;
 
     public string MachineName { get; private set; } = "";
     public int ScreenWidth { get; private set; }
@@ -201,16 +203,28 @@ internal sealed class RemoteSession : IAsyncDisposable
         }
     }
 
+    /// <summary>Called by the UI after it applies (or drops) a frame so decode can resume.</summary>
+    public void NotifyFramePresented() => Interlocked.Exchange(ref _framePaintPending, 0);
+
     private bool HandleIncoming((MessageType Type, byte[] Payload) msg)
     {
         if (msg.Type == MessageType.Frame)
         {
+            // Drop frames while the UI is still painting — prevents decode backlog and
+            // TCP/WebSocket receive stall under high-motion desktops (Task Scheduler).
+            if (Interlocked.CompareExchange(ref _framePaintPending, 1, 0) != 0)
+                return true;
+
             var frame = FrameMessage.Decode(msg.Payload);
             var bitmap = _decoder.Decode(frame);
             if (bitmap is not null)
             {
                 FrameReceived?.Invoke(bitmap);
                 NoteFrameForFps();
+            }
+            else
+            {
+                Interlocked.Exchange(ref _framePaintPending, 0);
             }
             return true;
         }

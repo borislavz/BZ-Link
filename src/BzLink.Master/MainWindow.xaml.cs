@@ -17,6 +17,8 @@ public partial class MainWindow : Window
     private RemoteSession? _session;
     private bool _connected;
     private bool _listCollapsed;
+    private BitmapSource? _pendingFrame;
+    private int _frameUiPosted;
 
     public MainWindow()
     {
@@ -215,9 +217,44 @@ public partial class MainWindow : Window
         });
     }
 
+    /// <summary>
+    /// Never block the receive/decode thread on the UI dispatcher (sync Invoke was a major
+    /// source of session stall when Task Scheduler kept frames large and frequent).
+    /// Keep only the latest frame if the UI is still painting.
+    /// </summary>
     private void OnFrame(BitmapSource image)
     {
-        Dispatcher.Invoke(() => RemoteImage.Source = image);
+        Volatile.Write(ref _pendingFrame, image);
+        if (Interlocked.CompareExchange(ref _frameUiPosted, 1, 0) != 0)
+            return;
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var img = Interlocked.Exchange(ref _pendingFrame, null);
+                    if (img is not null)
+                        RemoteImage.Source = img;
+
+                    Interlocked.Exchange(ref _frameUiPosted, 0);
+                    _session?.NotifyFramePresented();
+
+                    // Another frame arrived after we cleared the posted flag — schedule again.
+                    if (Volatile.Read(ref _pendingFrame) is null)
+                        break;
+                    if (Interlocked.CompareExchange(ref _frameUiPosted, 1, 0) != 0)
+                        break;
+                }
+            }
+            catch
+            {
+                Interlocked.Exchange(ref _frameUiPosted, 0);
+                _session?.NotifyFramePresented();
+                throw;
+            }
+        }, System.Windows.Threading.DispatcherPriority.Render);
     }
 
     private async void ClipToRemote_Click(object sender, RoutedEventArgs e)

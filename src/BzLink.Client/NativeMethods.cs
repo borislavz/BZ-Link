@@ -7,6 +7,8 @@ internal static class NativeMethods
     public const int SRCCOPY = 0x00CC0020;
     public const int CAPTUREBLT = 0x40000000;
     public const int HALFTONE = 4;
+    /// <summary>Faster than HALFTONE — prefer for live capture under UI load.</summary>
+    public const int COLORONCOLOR = 3;
     public const uint MOUSEEVENTF_MOVE = 0x0001;
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;

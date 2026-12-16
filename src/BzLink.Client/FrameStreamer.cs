@@ -21,7 +21,8 @@ internal static class FrameStreamer
         var activeMaxWidth = VideoEncoder.MaxWidthFor(activeCodec, maxWidth);
         var activeFps = VideoEncoder.FpsFor(activeCodec, fps);
         var targetFps = Math.Max(1, activeFps);
-        var minFps = Math.Max(2, activeFps / 3);
+        // Allow shedding down to 1 FPS under sustained load (Task Scheduler / mmc).
+        var minFps = 1;
         var encW = EstimateEncodeWidth(capture, activeMaxWidth);
         var encH = EstimateEncodeHeight(capture, activeMaxWidth);
         VideoEncoder encoder = VideoEncoder.Create(activeCodec, encW, encH, activeFps);
@@ -34,7 +35,10 @@ internal static class FrameStreamer
         var unchangedSkips = 0;
         var slowStreak = 0;
         var sentInWindow = 0;
+        var droppedInWindow = 0;
         var fpsWindowStart = Stopwatch.GetTimestamp();
+        var jpegQuality = 50;
+        Task? sendInFlight = null;
 
         try
         {
@@ -42,11 +46,19 @@ internal static class FrameStreamer
             {
                 sw.Restart();
 
+                // Propagate a failed prior send so the session ends cleanly.
+                if (sendInFlight is { IsCompleted: true })
+                {
+                    await sendInFlight.ConfigureAwait(false);
+                    sendInFlight = null;
+                }
+
                 if (codecSwitch.TryConsume(out var next) && next != encoder.ScreenCodecKind)
                 {
                     RecreateEncoder(ref encoder, ref activeCodec, ref activeMaxWidth, ref activeFps,
                         ref targetFps, ref minFps, ref encW, ref encH, capture, next, maxWidth, fps,
                         ref first, ref haveHash, ref slowStreak);
+                    jpegQuality = 50;
                     Console.WriteLine($"Codec switched to {encoder.ScreenCodecKind} ({encW}x{encH}).");
                 }
 
@@ -55,7 +67,7 @@ internal static class FrameStreamer
 
                 if (encoder.IsJpegFallback)
                 {
-                    var (jpeg, hash) = capture.CaptureJpeg(activeMaxWidth, quality: 50);
+                    var (jpeg, hash) = capture.CaptureJpeg(activeMaxWidth, quality: jpegQuality);
                     if (!first && haveHash && hash == lastHash)
                     {
                         unchangedSkips++;
@@ -99,6 +111,7 @@ internal static class FrameStreamer
                                 RecreateEncoder(ref encoder, ref activeCodec, ref activeMaxWidth, ref activeFps,
                                     ref targetFps, ref minFps, ref encW, ref encH, capture, ScreenCodec.Vp8, maxWidth, fps,
                                     ref first, ref haveHash, ref slowStreak);
+                                jpegQuality = 50;
                                 // Drop this expensive frame; next loop uses VP8.
                                 await PaceAsync(sw, targetFps, ct).ConfigureAwait(false);
                                 continue;
@@ -119,13 +132,34 @@ internal static class FrameStreamer
 
                 if (frame is not null)
                 {
-                    await send(frame.Value, ct).ConfigureAwait(false);
-                    sentInWindow++;
+                    // Drop-oldest under network/Master backpressure: never stall capture/encode
+                    // (or share CPU with input) waiting for a prior frame flush to finish.
+                    if (sendInFlight is null || sendInFlight.IsCompleted)
+                    {
+                        if (sendInFlight is not null)
+                            await sendInFlight.ConfigureAwait(false);
+
+                        var toSend = frame.Value;
+                        sendInFlight = send(toSend, ct);
+                        sentInWindow++;
+                    }
+                    else
+                    {
+                        droppedInWindow++;
+                        // Network still flushing — shed load so the next accepted frame is fresher.
+                        targetFps = Math.Max(minFps, targetFps - 1);
+                        if (encoder.IsJpegFallback)
+                            jpegQuality = Math.Max(28, jpegQuality - 4);
+                    }
+
                     var fpsElapsed = Stopwatch.GetElapsedTime(fpsWindowStart);
                     if (fpsElapsed.TotalSeconds >= 1.0)
                     {
                         fpsReported?.Invoke(sentInWindow / fpsElapsed.TotalSeconds);
+                        if (droppedInWindow > 0)
+                            Console.WriteLine($"Frame backpressure: sent={sentInWindow} dropped={droppedInWindow} fps~{targetFps} q={jpegQuality}");
                         sentInWindow = 0;
+                        droppedInWindow = 0;
                         fpsWindowStart = Stopwatch.GetTimestamp();
                     }
                 }
@@ -134,9 +168,17 @@ internal static class FrameStreamer
                 var elapsed = sw.Elapsed;
                 var frameBudgetMs = 1000.0 / Math.Max(1, targetFps);
                 if (elapsed.TotalMilliseconds > frameBudgetMs * 1.25)
+                {
                     targetFps = Math.Max(minFps, targetFps - 1);
-                else if (elapsed.TotalMilliseconds < frameBudgetMs * 0.45 && unchangedSkips == 0)
+                    if (encoder.IsJpegFallback)
+                        jpegQuality = Math.Max(28, jpegQuality - 2);
+                }
+                else if (elapsed.TotalMilliseconds < frameBudgetMs * 0.45 && unchangedSkips == 0 && droppedInWindow == 0)
+                {
                     targetFps = Math.Min(activeFps, targetFps + 1);
+                    if (encoder.IsJpegFallback)
+                        jpegQuality = Math.Min(50, jpegQuality + 1);
+                }
 
                 var remaining = TimeSpan.FromMilliseconds(frameBudgetMs) - elapsed;
                 if (remaining > TimeSpan.FromMilliseconds(2))
@@ -145,6 +187,12 @@ internal static class FrameStreamer
         }
         finally
         {
+            if (sendInFlight is not null)
+            {
+                try { await sendInFlight.ConfigureAwait(false); }
+                catch { /* session tearing down */ }
+            }
+
             encoder.Dispose();
         }
     }
@@ -171,7 +219,7 @@ internal static class FrameStreamer
         activeMaxWidth = VideoEncoder.MaxWidthFor(activeCodec, maxWidth);
         activeFps = VideoEncoder.FpsFor(activeCodec, fps);
         targetFps = Math.Max(1, activeFps);
-        minFps = Math.Max(2, activeFps / 3);
+        minFps = 1;
         encW = EstimateEncodeWidth(capture, activeMaxWidth);
         encH = EstimateEncodeHeight(capture, activeMaxWidth);
         encoder = VideoEncoder.Create(activeCodec, encW, encH, activeFps);
