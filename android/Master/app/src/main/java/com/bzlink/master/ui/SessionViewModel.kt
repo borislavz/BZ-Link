@@ -11,6 +11,7 @@ import com.bzlink.master.input.WindowsVkMapper
 import com.bzlink.master.protocol.MouseButtonKind
 import com.bzlink.master.protocol.ProtocolConstants
 import com.bzlink.master.protocol.ScreenCodec
+import com.bzlink.master.session.DirectEndpoint
 import com.bzlink.master.session.RemoteSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,20 +102,30 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connectDirect() {
         if (_ui.value.connecting || _ui.value.connected) return
-        val host = _ui.value.host.trim()
+        val hostRaw = _ui.value.host.trim()
         val portText = _ui.value.port.trim()
-        val port = portText.toIntOrNull() ?: ProtocolConstants.SESSION_PORT
-        if (host.isEmpty()) {
+        if (hostRaw.isEmpty()) {
             _ui.value = _ui.value.copy(status = "Enter Tailscale IP, MagicDNS name, or LAN host.")
             return
         }
+        val endpoint = try {
+            DirectEndpoint.parse(hostRaw, portText)
+        } catch (t: Throwable) {
+            _ui.value = _ui.value.copy(status = t.message ?: "Invalid host / port.")
+            return
+        }
+        // Normalize UI so a paste like "100.x:19500 (Tailscale)" becomes host + port fields.
+        _ui.value = _ui.value.copy(host = endpoint.host, port = endpoint.port.toString())
         viewModelScope.launch {
-            _ui.value = _ui.value.copy(connecting = true, status = "Connecting to $host:$port…")
+            _ui.value = _ui.value.copy(
+                connecting = true,
+                status = "Connecting to ${endpoint.host}:${endpoint.port}…",
+            )
             val s = RemoteSession(preferredCodec = _ui.value.selectedCodec)
             session = s
             collectSession(s)
             try {
-                s.connectDirect(host, port)
+                s.connectDirect(endpoint.host, endpoint.port)
                 _ui.value = _ui.value.copy(
                     connecting = false,
                     connected = true,

@@ -122,9 +122,17 @@ public partial class MainWindow : Window
 
     private async Task ConnectAsync(string host, string portText)
     {
-        if (!int.TryParse(portText, out var port))
+        string resolvedHost;
+        int port;
+        try
         {
-            StatusText.Text = "Invalid port.";
+            (resolvedHost, port) = DirectEndpoint.Parse(host, portText);
+            HostBox.Text = resolvedHost;
+            PortBox.Text = port.ToString();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = ex.Message;
             return;
         }
 
@@ -136,7 +144,7 @@ public partial class MainWindow : Window
             WireSession(_session);
 
             _session.PreferredCodec = SelectedCodec();
-            await _session.ConnectAsync(host, port);
+            await _session.ConnectAsync(resolvedHost, port);
             _connected = true;
             SetConnectedUi(connecting: false);
             RemoteImage.Focus();

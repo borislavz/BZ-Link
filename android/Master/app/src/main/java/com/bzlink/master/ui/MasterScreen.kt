@@ -356,7 +356,7 @@ fun MasterScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "Phone and Client PC must be on the same Tailscale account (or same LAN). Enter the Client Tailscale IP or MagicDNS name from the Client window.",
+                        "Phone and Client PC must be on the same Tailscale account (or same LAN). Paste the Client Tailscale IP (100.x) or MagicDNS name — host:port paste is OK. Port defaults to 19500.",
                         color = Muted,
                         fontSize = 12.sp,
                     )
@@ -384,7 +384,7 @@ fun MasterScreen(
                             decorationBox = { inner ->
                                 Box {
                                     if (state.host.isEmpty()) {
-                                        Text("Host / Tailscale IP", color = Muted, fontSize = 13.sp)
+                                        Text("100.x or host:19500", color = Muted, fontSize = 13.sp)
                                     }
                                     inner()
                                 }

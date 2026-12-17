@@ -106,21 +106,30 @@ class RemoteSession(
     /**
      * Direct TCP connect to Client (LAN IP, Tailscale IP, or MagicDNS hostname).
      * No pairing code — Client must be listening on [port] (default 19500).
+     * [hostRaw] may be a full paste such as `100.x.y.z:19500 (Tailscale)`.
      */
-    suspend fun connectDirect(hostRaw: String, port: Int = ProtocolConstants.SESSION_PORT) {
+    suspend fun connectDirect(
+        hostRaw: String,
+        port: Int = ProtocolConstants.SESSION_PORT,
+        portRaw: String? = null,
+    ) {
         disconnect()
-        val host = hostRaw.trim()
-        require(host.isNotEmpty()) { "Enter a host or Tailscale IP." }
-        require(port in 1..65535) { "Invalid port." }
+        val endpoint = DirectEndpoint.parse(hostRaw, portRaw ?: port.toString(), port)
+        val host = endpoint.host
+        val connectPort = endpoint.port
 
-        _status.value = "Connecting to $host:$port…"
+        _status.value = "Connecting to $host:$connectPort…"
         paired.set(false)
         sessionActive.set(false)
 
         try {
+            // Prefer resolved InetAddress so IPv4 Tailscale 100.x is not lost to IPv6-first DNS.
+            val address = withContext(Dispatchers.IO) {
+                java.net.InetAddress.getByName(host)
+            }
             val sock = Socket()
             sock.tcpNoDelay = true
-            sock.connect(InetSocketAddress(host, port), 15_000)
+            sock.connect(InetSocketAddress(address, connectPort), 15_000)
             sock.soTimeout = 0
             tcpSocket = sock
             tcpInput = BufferedInputStream(sock.getInputStream())

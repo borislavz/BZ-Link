@@ -36,9 +36,11 @@ internal static class LocalAddresses
             .DistinctBy(e => e.Ip, StringComparer.Ordinal)
             .OrderByDescending(e => e.Tailscale)
             .ThenBy(e => e.Ip, StringComparer.Ordinal)
+            // Show IP alone so Masters can paste Host without ":port (Tailscale)" junk.
+            // Port is stated once in the Client window header / docs (default 19500).
             .Select(e => e.Tailscale
-                ? $"{e.Ip}:{sessionPort} (Tailscale)"
-                : $"{e.Ip}:{sessionPort}")
+                ? $"{e.Ip}  (Tailscale) — use port {sessionPort}"
+                : $"{e.Ip}  — port {sessionPort}")
             .ToList();
     }
 

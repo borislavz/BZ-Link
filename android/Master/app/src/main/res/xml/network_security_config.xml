@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Direct TCP to Client (LAN / Tailscale 100.x) does not use HTTP, but Android's
+  cleartext policy can still interfere with any plain sockets/HTTP helpers.
+  Allow cleartext so Connect direct to private / Tailscale addresses works.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
