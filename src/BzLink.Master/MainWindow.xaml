@@ -21,13 +21,13 @@
             <TextBox x:Name="CodeBox" Width="100" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
                      MaxLength="4" ToolTip="4-digit pairing code from Client" FontFamily="Consolas" FontSize="16"/>
             <Button x:Name="PairButton" Content="Connect code" Width="110" Height="30" Margin="0,0,8,0" Click="PairButton_Click"/>
-            <ComboBox x:Name="CodecBox" Width="100" Height="30" Margin="0,0,16,0" SelectedIndex="0"
-                      ToolTip="Screen codec / protocol (VP8 default). Changeable during a session."
+            <ComboBox x:Name="CodecBox" Width="148" Height="30" Margin="0,0,16,0" SelectedIndex="1"
+                      ToolTip="Screen codec, lowest→highest quality (VP8 default). Changeable during a session."
                       SelectionChanged="CodecBox_SelectionChanged">
+                <ComboBoxItem Content="JPEG (lowest)" Tag="jpeg"/>
                 <ComboBoxItem Content="VP8" Tag="vp8"/>
                 <ComboBoxItem Content="VP9" Tag="vp9"/>
-                <ComboBoxItem Content="AV1" Tag="av1"/>
-                <ComboBoxItem Content="JPEG" Tag="jpeg"/>
+                <ComboBoxItem Content="AV1 (highest)" Tag="av1"/>
             </ComboBox>
             <Button x:Name="ClipToRemoteButton" Content="Clip →" Width="64" Height="30" Margin="0,0,8,0"
                     ToolTip="Send local clipboard text to Client" IsEnabled="False" Click="ClipToRemote_Click"/>

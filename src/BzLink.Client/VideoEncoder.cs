@@ -37,19 +37,19 @@ internal sealed class VideoEncoder : IDisposable
         }
     }
 
-    /// <summary>Max capture/encode width for live screen share (prefer FPS over quality).</summary>
+    /// <summary>Max capture/encode width. Mild caps only — do not starve VP9/AV1 vs VP8.</summary>
     public static int MaxWidthFor(ScreenCodec codec, int requestedMax) => codec switch
     {
-        ScreenCodec.Av1 => Math.Min(requestedMax, 960),
-        ScreenCodec.Vp9 => Math.Min(requestedMax, 1280),
+        ScreenCodec.Av1 => Math.Min(requestedMax, 1280),
+        ScreenCodec.Vp9 => Math.Min(requestedMax, 1600),
         _ => requestedMax,
     };
 
-    /// <summary>Target FPS cap for heavy codecs.</summary>
+    /// <summary>Target FPS cap. AV1 slightly below VP9; both near VP8 usability.</summary>
     public static int FpsFor(ScreenCodec codec, int requestedFps) => codec switch
     {
-        ScreenCodec.Av1 => Math.Min(requestedFps, 5),
-        ScreenCodec.Vp9 => Math.Min(requestedFps, 6),
+        ScreenCodec.Av1 => Math.Min(requestedFps, 7),
+        ScreenCodec.Vp9 => Math.Min(requestedFps, 8),
         _ => requestedFps,
     };
 
@@ -97,11 +97,11 @@ internal sealed class VideoEncoder : IDisposable
             TimeBase = new AVRational(1, fps),
             Framerate = new AVRational(fps, 1),
             PixelFormat = AVPixelFormat.Yuv420p,
-            // Prefer usable live FPS over quality — smaller bitrates for heavy codecs.
+            // Quality ladder: AV1 ≥ VP9 ≥ VP8 (higher bitrate for modern codecs; still realtime).
             BitRate = screenCodec switch
             {
-                ScreenCodec.Av1 => 400_000,
-                ScreenCodec.Vp9 => 550_000,
+                ScreenCodec.Av1 => 1_800_000,
+                ScreenCodec.Vp9 => 1_400_000,
                 _ => 1_000_000,
             },
             GopSize = Math.Max(4, fps), // ~1s keyframes; lower latency than 2s
@@ -113,19 +113,37 @@ internal sealed class VideoEncoder : IDisposable
         enc.Flags |= AV_CODEC_FLAG.LowDelay;
 
         var opts = BuildRealtimeOptions(screenCodec);
+        // cpu-used ladder: AV1=6, VP9=7, VP8=8 (lower = more encode effort / better quality).
+        var cpuUsed = screenCodec switch
+        {
+            ScreenCodec.Av1 => "6",
+            ScreenCodec.Vp9 => "7",
+            _ => "8",
+        };
         enc.Open(ffCodec, opts);
-        Console.WriteLine($"Encoder ready: {screenCodec} {width}x{height} @{fps}fps bitrate={enc.BitRate}");
+        var line =
+            $"Encoder ready: {screenCodec} {width}x{height} @{fps}fps bitrate={enc.BitRate} cpu-used={cpuUsed} " +
+            $"(quality ladder AV1≥VP9≥VP8)";
+        Console.WriteLine(line);
+        try
+        {
+            var logPath = System.IO.Path.Combine(
+                System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? ".",
+                "bzlink-encoder.log");
+            System.IO.File.AppendAllText(logPath, $"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}");
+        }
+        catch { /* best-effort diagnostic log */ }
         return new VideoEncoder(screenCodec, enc, width, height);
     }
 
     private static MediaDictionary BuildRealtimeOptions(ScreenCodec codec) => codec switch
     {
-        // Without usage=realtime, libaom stays in "good" mode and is unusable for live share
-        // even with cpu-used=8 (good-mode speeds effectively top out ~6 and still crawl).
+        // Without usage=realtime, libaom stays in "good" mode and is unusable for live share.
+        // Lower cpu-used = more encode effort / better quality (AV1 ≤ VP9 ≤ VP8 aggressiveness).
         ScreenCodec.Av1 => new MediaDictionary
         {
             ["usage"] = "realtime",
-            ["cpu-used"] = "8",
+            ["cpu-used"] = "6",
             ["row-mt"] = "1",
             ["tiles"] = "2x1",
             ["lag-in-frames"] = "0",
@@ -133,7 +151,7 @@ internal sealed class VideoEncoder : IDisposable
         ScreenCodec.Vp9 => new MediaDictionary
         {
             ["deadline"] = "realtime",
-            ["cpu-used"] = "8",
+            ["cpu-used"] = "7",
             ["row-mt"] = "1",
             ["tile-columns"] = "2",
             ["frame-parallel"] = "1",

@@ -123,9 +123,9 @@ After deploy, Client/Master default `wss://bz-link.fly.dev/ws` should work. If y
 
 ## Screen codecs
 
-Master picker: **VP8** (default), **VP9**, **AV1**, **JPEG**. Codec can be changed **during an active session** (Master sends `SetCodec`; Client recreates the encoder; Master decoder follows frame headers).
+Master picker (lowest→highest quality): **JPEG**, **VP8** (default), **VP9**, **AV1**. Codec can be changed **during an active session** (Master sends `SetCodec`; Client recreates the encoder; Master decoder follows frame headers).
 
-Client encodes with FFmpeg (`libvpx` / `libvpx-vp9` / `libaom-av1` via Sdcb.FFmpeg) using **realtime** presets (AV1 `usage=realtime`, VP8/VP9 `deadline=realtime`, high `cpu-used`, row-mt/tiles, low-delay). Prefer usable live FPS over quality: AV1 caps ~960px / 5 FPS / ~400 kbps; VP9 ~1280px / 6 FPS / ~550 kbps. If AV1/VP9 still overruns the frame budget, Client **auto-falls back to VP8**. Encoder init failure also falls back to VP8, then JPEG.
+Client encodes with FFmpeg (`libvpx` / `libvpx-vp9` / `libaom-av1` via Sdcb.FFmpeg) using **realtime** presets (AV1 `usage=realtime`, VP8/VP9 `deadline=realtime`, row-mt/tiles, low-delay). Quality ladder targets **AV1 ≥ VP9 ≥ VP8**: bitrates ~1.8 / 1.4 / 1.0 Mbps, milder resolution/FPS caps (AV1 ~1280px / 7 FPS, VP9 ~1600px / 8 FPS), and less aggressive `cpu-used` on AV1/VP9 (6 / 7 vs VP8’s 8). If AV1/VP9 still overruns the frame budget, Client **auto-falls back to VP8**. Encoder init failure also falls back to VP8, then JPEG.
 
 Typical LAN settings (VP8): ~1600px wide, ~8 FPS. Broker path: ~1280px, ~6 FPS.
 

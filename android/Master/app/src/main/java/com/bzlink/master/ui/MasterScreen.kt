@@ -223,14 +223,15 @@ fun MasterScreen(
                     expanded = codecMenuOpen,
                     onDismissRequest = { codecMenuOpen = false },
                 ) {
+                    // Lowest → highest expected visual quality (JPEG separate; then VP8 < VP9 < AV1).
                     listOf(
-                        ScreenCodec.Jpeg,
-                        ScreenCodec.Vp8,
-                        ScreenCodec.Vp9,
-                        ScreenCodec.Av1,
-                    ).forEach { codec ->
+                        ScreenCodec.Jpeg to "JPEG (lowest)",
+                        ScreenCodec.Vp8 to "VP8",
+                        ScreenCodec.Vp9 to "VP9",
+                        ScreenCodec.Av1 to "AV1 (highest)",
+                    ).forEach { (codec, label) ->
                         DropdownMenuItem(
-                            text = { Text(codec.name.uppercase()) },
+                            text = { Text(label) },
                             onClick = {
                                 codecMenuOpen = false
                                 onCodecSelected(codec)

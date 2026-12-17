@@ -39,7 +39,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 ```bash
 ./gradlew :app:assembleDebug
 # → app/build/outputs/apk/debug/app-debug.apk
-# versionName is 1.0.11-debug; applicationId ends with .debug
+# versionName is 1.0.12-debug; applicationId ends with .debug
 ```
 
 ## Use
