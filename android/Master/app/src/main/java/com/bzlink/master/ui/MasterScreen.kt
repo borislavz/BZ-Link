@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.HighlightAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -85,8 +86,10 @@ fun MasterApp(viewModel: SessionViewModel) {
             onConnectDirect = viewModel::connectDirect,
             onDisconnect = viewModel::disconnect,
             onToggleKeyboard = viewModel::toggleKeyboard,
+            onToggleSelectMode = viewModel::toggleSelectMode,
             onClipToRemote = viewModel::sendClipboardToRemote,
-            onClipFromRemote = viewModel::requestClipboardFromRemote,
+            onClipFromRemote = viewModel::syncClipboardFromRemote,
+            onSelectComplete = viewModel::completeSelectDrag,
             onMove = viewModel::sendMouseMove,
             onButton = { x, y, down, button -> viewModel.sendMouseButton(x, y, down, button) },
             onWheel = viewModel::sendMouseWheel,
@@ -106,8 +109,10 @@ fun MasterScreen(
     onConnectDirect: () -> Unit,
     onDisconnect: () -> Unit,
     onToggleKeyboard: () -> Unit,
+    onToggleSelectMode: () -> Unit,
     onClipToRemote: () -> Unit,
     onClipFromRemote: () -> Unit,
+    onSelectComplete: (Int, Int, Int, Int) -> Unit,
     onMove: (Int, Int) -> Unit,
     onButton: (Int, Int, Boolean, MouseButtonKind) -> Unit,
     onWheel: (Int, Int, Int) -> Unit,
@@ -145,11 +150,13 @@ fun MasterScreen(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
             )
-            Text(
-                text = "v${BuildConfig.VERSION_NAME}",
-                color = Muted,
-                fontSize = 12.sp,
-            )
+            if (!state.connected) {
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
+            }
             Spacer(Modifier.weight(1f))
 
             // Order: Code, Enter/connect, then codec selection.
@@ -234,12 +241,38 @@ fun MasterScreen(
             }
 
             if (state.connected) {
-                // Copy = Android → Client; Paste = Client → Android.
-                IconButton(onClick = onClipToRemote) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy: send Android clipboard to Client", tint = Fg)
+                // Select = drag-rectangle → Client left-drag + Ctrl+C + pull clipboard.
+                // Copy = Ctrl+C (optional for existing selection) then Client → Android.
+                // Paste = Android → Client.
+                // Clear on-state: accent tint + filled chip behind the icon (no extra label —
+                // the top bar is already dense with Copy/Paste/Keyboard/Exit).
+                IconButton(
+                    onClick = onToggleSelectMode,
+                    modifier = if (state.selectMode) {
+                        Modifier.background(Accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                    } else {
+                        Modifier
+                    },
+                ) {
+                    Icon(
+                        Icons.Default.HighlightAlt,
+                        contentDescription = if (state.selectMode) "Select mode on" else "Select mode off",
+                        tint = if (state.selectMode) Accent else Fg,
+                    )
                 }
                 IconButton(onClick = onClipFromRemote) {
-                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste: fetch Client clipboard to Android", tint = Fg)
+                    Icon(
+                        Icons.Default.ContentCopy,
+                        contentDescription = "Copy: pull Client clipboard to Android",
+                        tint = Fg,
+                    )
+                }
+                IconButton(onClick = onClipToRemote) {
+                    Icon(
+                        Icons.Default.ContentPaste,
+                        contentDescription = "Paste: send Android clipboard to Client",
+                        tint = Fg,
+                    )
                 }
                 IconButton(onClick = onToggleKeyboard) {
                     Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)
@@ -418,6 +451,8 @@ fun MasterScreen(
                     onMove = onMove,
                     onButton = onButton,
                     onWheel = onWheel,
+                    selectMode = state.selectMode,
+                    onSelectComplete = onSelectComplete,
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (state.showKeyboard) {
@@ -472,7 +507,7 @@ fun MasterScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "When connected: Copy sends phone clipboard to PC; Paste pulls PC clipboard here.",
+                        "When connected: Select drag-copies remote text; Copy pulls PC clipboard here; Paste sends phone clipboard to PC.",
                         color = Muted.copy(alpha = 0.7f),
                         fontSize = 11.sp,
                     )

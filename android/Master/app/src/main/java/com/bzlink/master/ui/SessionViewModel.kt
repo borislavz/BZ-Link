@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bzlink.master.input.WindowsVkMapper
@@ -14,6 +15,7 @@ import com.bzlink.master.protocol.ScreenCodec
 import com.bzlink.master.session.ConnectionErrors
 import com.bzlink.master.session.DirectEndpoint
 import com.bzlink.master.session.RemoteSession
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,6 +32,7 @@ data class SessionUiState(
     val screenWidth: Int = 0,
     val screenHeight: Int = 0,
     val showKeyboard: Boolean = false,
+    val selectMode: Boolean = false,
     val selectedCodec: ScreenCodec = ScreenCodec.Jpeg,
 )
 
@@ -159,6 +162,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                 connecting = false,
                 frame = null,
                 showKeyboard = false,
+                selectMode = false,
                 status = "Disconnected",
             )
         }
@@ -168,17 +172,80 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value = _ui.value.copy(showKeyboard = !_ui.value.showKeyboard)
     }
 
-    /** Push Android clipboard text to the Windows Client (Copy icon). */
+    fun toggleSelectMode() {
+        if (!_ui.value.connected) return
+        val next = !_ui.value.selectMode
+        _ui.value = _ui.value.copy(
+            selectMode = next,
+            status = if (next) {
+                "Select mode on — drag over remote text, then release."
+            } else {
+                "Select mode off."
+            },
+        )
+    }
+
+    /**
+     * Copy: Ctrl+C on Client (picks up an existing remote selection), then pull
+     * Client clipboard → Android. Works without Select mode when text was
+     * already selected on the PC.
+     */
+    fun syncClipboardFromRemote() {
+        if (!_ui.value.connected || session == null) {
+            _ui.value = _ui.value.copy(status = "Connect first, then tap Copy to pull Client clipboard.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                Log.i(TAG, "Copy: inject Ctrl+C then ClipboardRequest")
+                _ui.value = _ui.value.copy(status = "Copying from Client (Ctrl+C)…")
+                injectCtrlC()
+                delay(100)
+                session?.requestClipboard()
+                _ui.value = _ui.value.copy(status = "Requested Client clipboard…")
+            } catch (t: Throwable) {
+                _ui.value = _ui.value.copy(
+                    status = "Clipboard sync failed: ${ConnectionErrors.format(t)}",
+                )
+            }
+        }
+    }
+
+    /**
+     * After a Select-mode drag: left-drag select on Client, Ctrl+C, then pull
+     * clipboard to Android.
+     */
+    fun completeSelectDrag(x1: Int, y1: Int, x2: Int, y2: Int) {
+        if (!_ui.value.connected || session == null) return
+        viewModelScope.launch {
+            try {
+                Log.i(TAG, "Select: left-drag ($x1,$y1)->($x2,$y2) then Ctrl+C + ClipboardRequest")
+                _ui.value = _ui.value.copy(status = "Selecting on Client…")
+                injectLeftDragSelect(x1, y1, x2, y2)
+                delay(40)
+                injectCtrlC()
+                delay(100)
+                session?.requestClipboard()
+                _ui.value = _ui.value.copy(status = "Select done — syncing clipboard…")
+            } catch (t: Throwable) {
+                _ui.value = _ui.value.copy(
+                    status = "Select/copy failed: ${ConnectionErrors.format(t)}",
+                )
+            }
+        }
+    }
+
+    /** Paste: push Android clipboard text to the Windows Client. */
     fun sendClipboardToRemote() {
         if (!_ui.value.connected || session == null) {
-            _ui.value = _ui.value.copy(status = "Connect first, then tap Copy to send clipboard.")
+            _ui.value = _ui.value.copy(status = "Connect first, then tap Paste to send clipboard.")
             return
         }
         viewModelScope.launch {
             val text = readLocalClipboard()
             if (text.isEmpty()) {
                 _ui.value = _ui.value.copy(
-                    status = "Android clipboard is empty — copy text here first, then tap Copy.",
+                    status = "Android clipboard is empty — copy text here first, then tap Paste.",
                 )
                 return@launch
             }
@@ -195,22 +262,42 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Request Windows Client clipboard and apply it locally (Paste icon). */
-    fun requestClipboardFromRemote() {
-        if (!_ui.value.connected || session == null) {
-            _ui.value = _ui.value.copy(status = "Connect first, then tap Paste to fetch Client clipboard.")
-            return
+    private suspend fun injectCtrlC() {
+        val s = session ?: return
+        // VK_CONTROL = 0x11, VK_C = 0x43
+        val vkCtrl = 0x11.toUShort()
+        val vkC = 0x43.toUShort()
+        s.sendKey(vkCtrl, true)
+        delay(25)
+        s.sendKey(vkC, true)
+        delay(25)
+        s.sendKey(vkC, false)
+        delay(25)
+        s.sendKey(vkCtrl, false)
+    }
+
+    private suspend fun injectLeftDragSelect(x1: Int, y1: Int, x2: Int, y2: Int) {
+        val s = session ?: return
+        val sw = _ui.value.screenWidth.coerceAtLeast(1)
+        val sh = _ui.value.screenHeight.coerceAtLeast(1)
+        fun clampX(v: Int) = v.coerceIn(0, sw - 1)
+        fun clampY(v: Int) = v.coerceIn(0, sh - 1)
+        val ax = clampX(x1)
+        val ay = clampY(y1)
+        val bx = clampX(x2)
+        val by = clampY(y2)
+        s.sendMouseMove(ax, ay)
+        delay(30)
+        s.sendMouseButton(ax, ay, MouseButtonKind.Left, true)
+        delay(30)
+        val steps = 10
+        for (i in 1..steps) {
+            val x = ax + (bx - ax) * i / steps
+            val y = ay + (by - ay) * i / steps
+            s.sendMouseMove(x, y)
+            delay(16)
         }
-        viewModelScope.launch {
-            try {
-                session?.requestClipboard()
-                _ui.value = _ui.value.copy(status = "Requested Client clipboard…")
-            } catch (t: Throwable) {
-                _ui.value = _ui.value.copy(
-                    status = "Clipboard request failed: ${ConnectionErrors.format(t)}",
-                )
-            }
-        }
+        s.sendMouseButton(bx, by, MouseButtonKind.Left, false)
     }
 
     fun sendMouseMove(x: Int, y: Int) {
@@ -256,15 +343,20 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             s.clipboard.collect { text ->
                 writeLocalClipboard(text)
+                Log.i(TAG, "Clipboard from Client: ${text.length} chars")
                 _ui.value = _ui.value.copy(
                     status = if (text.isEmpty()) {
                         "Client clipboard was empty."
                     } else {
-                        "Pasted ${text.length} chars from Client into Android clipboard."
+                        "Copied ${text.length} chars from Client to Android clipboard."
                     },
                 )
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "BzLinkSelect"
     }
 
     private fun clipboardManager(): ClipboardManager =

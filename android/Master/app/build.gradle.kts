@@ -12,8 +12,8 @@ android {
         applicationId = "com.bzlink.master"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.0.10"
+        versionCode = 18
+        versionName = "1.0.11"
         buildConfigField("String", "DEFAULT_BROKER_WS", "\"wss://bz-link.fly.dev/ws\"")
     }
 

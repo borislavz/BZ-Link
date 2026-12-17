@@ -39,7 +39,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 ```bash
 ./gradlew :app:assembleDebug
 # → app/build/outputs/apk/debug/app-debug.apk
-# versionName is 1.0.10-debug; applicationId ends with .debug
+# versionName is 1.0.11-debug; applicationId ends with .debug
 ```
 
 ## Use
@@ -49,7 +49,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
    - **Internet:** top bar **Code** → **Enter** (Fly broker).
    - **LAN / Tailscale:** on the home screen enter host (Tailscale IP or MagicDNS) + port **19500** → **Connect direct** (no code). Phone and Client must share a Tailscale account or LAN.
 3. Virtual cursor starts centered. Finger drag moves it **relatively** (never jumps under the finger). Tap anywhere = left click at the cursor; long-press = right click at the cursor. Free drag never holds a mouse button. Pinch to zoom / two-finger pan when zoomed; edge auto-pan while zoomed; double-tap resets zoom.
-4. Clipboard: copy icon sends Android clipboard → Client; paste icon fetches Client clipboard → Android.
+4. Text copy: **Select** toggle — drag a rectangle on the remote view; on release the Client gets a left-drag select, then Ctrl+C, then clipboard is pulled to the phone. **Copy** sends Ctrl+C on the Client (for an existing selection) and pulls Client clipboard → Android. **Paste** sends Android clipboard → Client.
 5. **Disconnect** sends a clean `Disconnect`; **Exit** closes the app.
 
 Override broker URL at build time by editing `DEFAULT_BROKER_WS` in `app/build.gradle.kts` (or set the constant used by `RemoteSession`).

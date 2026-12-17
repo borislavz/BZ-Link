@@ -39,6 +39,8 @@ import kotlin.math.min
  * - Long-press = right click at the virtual cursor.
  * - Free drag never holds a mouse button (no accidental text selection).
  * - Pinch zoom / two-finger pan / edge auto-pan while zoomed; double-tap resets zoom.
+ * - **Select mode:** finger drag draws a rectangle; on release the host gets a
+ *   left-drag select (absolute coords) via [onSelectComplete].
  */
 @Composable
 fun RemoteDesktopView(
@@ -48,10 +50,12 @@ fun RemoteDesktopView(
     onMove: (x: Int, y: Int) -> Unit,
     onButton: (x: Int, y: Int, down: Boolean, button: MouseButtonKind) -> Unit,
     onWheel: (x: Int, y: Int, delta: Int) -> Unit,
+    selectMode: Boolean = false,
+    onSelectComplete: ((x1: Int, y1: Int, x2: Int, y2: Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val callbacks = remember(onMove, onButton, onWheel) {
-        ZoomCallbacks(onMove, onButton, onWheel)
+    val callbacks = remember(onMove, onButton, onWheel, onSelectComplete) {
+        ZoomCallbacks(onMove, onButton, onWheel, onSelectComplete)
     }
 
     AndroidView(
@@ -61,6 +65,7 @@ fun RemoteDesktopView(
         },
         update = { view ->
             view.callbacks = callbacks
+            view.selectMode = selectMode
             view.setScreenSize(screenWidth, screenHeight)
             view.setBitmap(bitmap)
         },
@@ -71,6 +76,7 @@ private class ZoomCallbacks(
     val onMove: (x: Int, y: Int) -> Unit,
     val onButton: (x: Int, y: Int, down: Boolean, button: MouseButtonKind) -> Unit,
     val onWheel: (x: Int, y: Int, delta: Int) -> Unit,
+    val onSelectComplete: ((x1: Int, y1: Int, x2: Int, y2: Int) -> Unit)?,
 )
 
 private enum class FingerMode {
@@ -83,6 +89,14 @@ private enum class FingerMode {
 @SuppressLint("ClickableViewAccessibility")
 private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     var callbacks: ZoomCallbacks? = null
+    var selectMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                clearSelectionRect()
+            }
+        }
 
     private val imageView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.MATRIX
@@ -94,6 +108,13 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     private val cursorView = CursorOverlay(context).apply {
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         visibility = View.VISIBLE
+        isClickable = false
+        isFocusable = false
+    }
+
+    private val selectionView = SelectionOverlay(context).apply {
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        visibility = View.GONE
         isClickable = false
         isFocusable = false
     }
@@ -127,6 +148,11 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     private var lastEdgePanFrameNs = 0L
     private var lastBitmapW = 0
     private var lastBitmapH = 0
+
+    /** Select-mode drag corners in view pixels (null when idle). */
+    private var selectStartViewX = 0f
+    private var selectStartViewY = 0f
+    private var selectDragging = false
 
     private val density = resources.displayMetrics.density
     private val edgeMarginPx = EDGE_MARGIN_DP * density
@@ -203,6 +229,7 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     init {
         addView(imageView)
         addView(cursorView)
+        addView(selectionView)
         setOnTouchListener { _, event -> handleTouch(event) }
     }
 
@@ -368,6 +395,10 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
     }
 
     private fun handleTouch(event: MotionEvent): Boolean {
+        if (selectMode) {
+            return handleSelectTouch(event)
+        }
+
         gestureDetector.onTouchEvent(event)
         scaleDetector.onTouchEvent(event)
 
@@ -479,6 +510,72 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
             }
         }
         return true
+    }
+
+    /** Absolute drag: draw a rectangle, then report remote corners on finger up. */
+    private fun handleSelectTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                selectDragging = true
+                selectStartViewX = event.x
+                selectStartViewY = event.y
+                selectionView.showRect(event.x, event.y, event.x, event.y)
+                cancelLongPressTimer()
+                stopEdgePanLoop()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (selectDragging) {
+                    selectionView.showRect(selectStartViewX, selectStartViewY, event.x, event.y)
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (selectDragging) {
+                    selectionView.showRect(selectStartViewX, selectStartViewY, event.x, event.y)
+                    val start = viewToRemote(selectStartViewX, selectStartViewY)
+                    val end = viewToRemote(event.x, event.y)
+                    selectDragging = false
+                    if (start != null && end != null) {
+                        val dist = hypot(event.x - selectStartViewX, event.y - selectStartViewY)
+                        if (dist > tapSlop) {
+                            callbacks?.onSelectComplete?.invoke(start.first, start.second, end.first, end.second)
+                        } else {
+                            // Tiny tap: still click at that point then Ctrl+C via completeSelectDrag
+                            // with identical corners (click, not drag).
+                            callbacks?.onSelectComplete?.invoke(start.first, start.second, start.first, start.second)
+                        }
+                    }
+                    // Keep the rect briefly so the user sees what was sent.
+                    handler.postDelayed({ clearSelectionRect() }, 350L)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                selectDragging = false
+                clearSelectionRect()
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // Ignore multi-touch while selecting.
+            }
+        }
+        return true
+    }
+
+    private fun clearSelectionRect() {
+        selectDragging = false
+        selectionView.clear()
+    }
+
+    private fun viewToRemote(vx: Float, vy: Float): Pair<Int, Int>? {
+        val bmp = bitmap
+        if (bmp == null || screenW <= 0 || screenH <= 0) return null
+        val inv = Matrix()
+        if (!drawMatrix.invert(inv)) return null
+        mapPts[0] = vx
+        mapPts[1] = vy
+        inv.mapPoints(mapPts)
+        if (bmp.width <= 0 || bmp.height <= 0) return null
+        val rx = (mapPts[0] / bmp.width * screenW).toInt().coerceIn(0, screenW - 1)
+        val ry = (mapPts[1] / bmp.height * screenH).toInt().coerceIn(0, screenH - 1)
+        return rx to ry
     }
 
     private fun startEdgePanLoop() {
@@ -599,6 +696,47 @@ private class ZoomableRemoteSurface(context: Context) : FrameLayout(context) {
         private const val LONG_PRESS_MS = 450L
         private const val EDGE_MARGIN_DP = 72f
         private const val EDGE_MAX_SPEED_DP_PER_SEC = 1200f
+    }
+}
+
+/** Translucent rectangle while Select mode is dragging. */
+private class SelectionOverlay(context: Context) : View(context) {
+    private var left = 0f
+    private var top = 0f
+    private var right = 0f
+    private var bottom = 0f
+    private var active = false
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x554EA1FF
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * resources.displayMetrics.density
+        color = 0xFF4EA1FF.toInt()
+    }
+
+    fun showRect(x1: Float, y1: Float, x2: Float, y2: Float) {
+        left = min(x1, x2)
+        top = min(y1, y2)
+        right = max(x1, x2)
+        bottom = max(y1, y2)
+        active = true
+        visibility = VISIBLE
+        invalidate()
+    }
+
+    fun clear() {
+        active = false
+        visibility = GONE
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (!active) return
+        canvas.drawRect(left, top, right, bottom, fillPaint)
+        canvas.drawRect(left, top, right, bottom, strokePaint)
     }
 }
 
