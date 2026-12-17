@@ -247,8 +247,7 @@ class RemoteSession(
         val ack = HelloAckMessage(true, preferredCodec, "ok")
         sendRaw(MessageType.HelloAck, ack.encode())
         sessionActive.set(true)
-        _status.value =
-            "Connected to $machineName (${screenWidth}x$screenHeight), codec $preferredCodec"
+        _status.value = "Remote: $machineName"
     }
 
     private suspend fun completeHandshakeWs() {
@@ -263,8 +262,7 @@ class RemoteSession(
                     val ack = HelloAckMessage(true, preferredCodec, "ok")
                     sendRaw(MessageType.HelloAck, ack.encode())
                     sessionActive.set(true)
-                    _status.value =
-                        "Connected to $machineName (${screenWidth}x$screenHeight), codec $preferredCodec"
+                    _status.value = "Remote: $machineName"
                     return
                 }
                 is WsEvent.Text -> continue
@@ -375,8 +373,7 @@ class RemoteSession(
         preferredCodec = codec
         sendRaw(MessageType.SetCodec, SetCodecMessage(codec).encode())
         if (sessionActive.get() && machineName.isNotEmpty()) {
-            _status.value =
-                "Connected to $machineName (${screenWidth}x$screenHeight), codec $preferredCodec"
+            _status.value = "Remote: $machineName"
         }
     }
 

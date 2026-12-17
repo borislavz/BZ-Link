@@ -244,9 +244,6 @@ fun MasterScreen(
                 IconButton(onClick = onToggleKeyboard) {
                     Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)
                 }
-                IconButton(onClick = onDisconnect) {
-                    Icon(Icons.Default.LinkOff, contentDescription = "Disconnect", tint = Fg)
-                }
             }
 
             Button(
@@ -268,12 +265,36 @@ fun MasterScreen(
             }
         }
 
-        Text(
-            text = state.status,
-            color = Muted,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = state.status,
+                color = Muted,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+            )
+            if (state.connected) {
+                Button(
+                    onClick = onDisconnect,
+                    colors = ButtonDefaults.buttonColors(containerColor = Panel),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LinkOff,
+                        contentDescription = "Disconnect",
+                        tint = Fg,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
 
         // Host/Port sit under the top bar so the soft keyboard does not cover them.
         if (!state.connected) {
