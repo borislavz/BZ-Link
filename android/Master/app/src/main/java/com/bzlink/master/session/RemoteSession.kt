@@ -123,18 +123,19 @@ class RemoteSession(
         sessionActive.set(false)
 
         try {
-            // Prefer resolved InetAddress so IPv4 Tailscale 100.x is not lost to IPv6-first DNS.
-            val address = withContext(Dispatchers.IO) {
-                java.net.InetAddress.getByName(host)
+            // Entire TCP connect + handshake must stay off the main thread
+            // (viewModelScope defaults to Main; NetworkOnMainThreadException.message is often null → UI showed "null").
+            withContext(Dispatchers.IO) {
+                val address = java.net.InetAddress.getByName(host)
+                val sock = Socket()
+                sock.tcpNoDelay = true
+                sock.connect(InetSocketAddress(address, connectPort), 15_000)
+                sock.soTimeout = 0
+                tcpSocket = sock
+                tcpInput = BufferedInputStream(sock.getInputStream())
+                tcpOutput = BufferedOutputStream(sock.getOutputStream())
+                mode = Mode.Tcp
             }
-            val sock = Socket()
-            sock.tcpNoDelay = true
-            sock.connect(InetSocketAddress(address, connectPort), 15_000)
-            sock.soTimeout = 0
-            tcpSocket = sock
-            tcpInput = BufferedInputStream(sock.getInputStream())
-            tcpOutput = BufferedOutputStream(sock.getOutputStream())
-            mode = Mode.Tcp
 
             completeHandshakeTcp()
             _connected.value = true
@@ -142,7 +143,7 @@ class RemoteSession(
         } catch (t: Throwable) {
             cleanupTransport()
             _connected.value = false
-            _status.value = "Connect failed: ${t.message}"
+            _status.value = "Connect failed: ${ConnectionErrors.format(t)}"
             throw t
         }
     }
@@ -229,7 +230,7 @@ class RemoteSession(
         } catch (t: Throwable) {
             cleanupTransport()
             _connected.value = false
-            _status.value = "Pairing failed: ${t.message}"
+            _status.value = "Pairing failed: ${ConnectionErrors.format(t)}"
             throw t
         }
     }
@@ -305,7 +306,7 @@ class RemoteSession(
             }
         } catch (t: Throwable) {
             Log.w(TAG, "TCP session receive ended", t)
-            _status.value = "Session error: ${t.message}"
+            _status.value = "Session error: ${ConnectionErrors.format(t)}"
         } finally {
             sessionActive.set(false)
             _connected.value = false
@@ -343,7 +344,7 @@ class RemoteSession(
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Session receive ended", t)
-            _status.value = "Session error: ${t.message}"
+            _status.value = "Session error: ${ConnectionErrors.format(t)}"
         } finally {
             sessionActive.set(false)
             _connected.value = false

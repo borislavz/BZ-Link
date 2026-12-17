@@ -275,6 +275,90 @@ fun MasterScreen(
             modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
         )
 
+        // Host/Port sit under the top bar so the soft keyboard does not cover them.
+        if (!state.connected) {
+            Text(
+                "LAN / Tailscale (no code)",
+                color = Fg,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BasicTextField(
+                    value = state.host,
+                    onValueChange = onHostChanged,
+                    singleLine = true,
+                    enabled = !state.connecting,
+                    textStyle = TextStyle(color = Fg, fontSize = 14.sp),
+                    cursorBrush = SolidColor(Accent),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(Panel, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (state.host.isEmpty()) {
+                                Text("100.x or host:19500", color = Muted, fontSize = 13.sp)
+                            }
+                            inner()
+                        }
+                    },
+                )
+                BasicTextField(
+                    value = state.port,
+                    onValueChange = onPortChanged,
+                    singleLine = true,
+                    enabled = !state.connecting,
+                    textStyle = TextStyle(
+                        color = Fg,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        textAlign = TextAlign.Center,
+                    ),
+                    cursorBrush = SolidColor(Accent),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(onGo = { onConnectDirect() }),
+                    modifier = Modifier
+                        .width(88.dp)
+                        .background(Panel, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.Center) {
+                            if (state.port.isEmpty()) {
+                                Text("Port", color = Muted, fontSize = 13.sp)
+                            }
+                            inner()
+                        }
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onConnectDirect,
+                enabled = !state.connecting && state.host.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(
+                    if (state.connecting) "Connecting…" else "Connect direct",
+                    color = Fg,
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -338,8 +422,8 @@ fun MasterScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.Top,
                     horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
@@ -347,92 +431,12 @@ fun MasterScreen(
                         color = Muted,
                         fontSize = 14.sp,
                     )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Text(
-                        "LAN / Tailscale (no code)",
-                        color = Fg,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         "Phone and Client PC must be on the same Tailscale account (or same LAN). Paste the Client Tailscale IP (100.x) or MagicDNS name — host:port paste is OK. Port defaults to 19500.",
                         color = Muted,
                         fontSize = 12.sp,
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        BasicTextField(
-                            value = state.host,
-                            onValueChange = onHostChanged,
-                            singleLine = true,
-                            enabled = !state.connecting,
-                            textStyle = TextStyle(color = Fg, fontSize = 14.sp),
-                            cursorBrush = SolidColor(Accent),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Next,
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .background(Panel, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (state.host.isEmpty()) {
-                                        Text("100.x or host:19500", color = Muted, fontSize = 13.sp)
-                                    }
-                                    inner()
-                                }
-                            },
-                        )
-                        BasicTextField(
-                            value = state.port,
-                            onValueChange = onPortChanged,
-                            singleLine = true,
-                            enabled = !state.connecting,
-                            textStyle = TextStyle(
-                                color = Fg,
-                                fontSize = 14.sp,
-                                fontFamily = FontFamily.Monospace,
-                                textAlign = TextAlign.Center,
-                            ),
-                            cursorBrush = SolidColor(Accent),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Go,
-                            ),
-                            keyboardActions = KeyboardActions(onGo = { onConnectDirect() }),
-                            modifier = Modifier
-                                .width(88.dp)
-                                .background(Panel, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                            decorationBox = { inner ->
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (state.port.isEmpty()) {
-                                        Text("Port", color = Muted, fontSize = 13.sp)
-                                    }
-                                    inner()
-                                }
-                            },
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = onConnectDirect,
-                        enabled = !state.connecting && state.host.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text(
-                            if (state.connecting) "Connecting…" else "Connect direct",
-                            color = Fg,
-                        )
-                    }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         "Broker: wss://bz-link.fly.dev/ws",

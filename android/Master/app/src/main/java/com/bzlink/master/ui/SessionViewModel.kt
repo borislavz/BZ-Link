@@ -11,6 +11,7 @@ import com.bzlink.master.input.WindowsVkMapper
 import com.bzlink.master.protocol.MouseButtonKind
 import com.bzlink.master.protocol.ProtocolConstants
 import com.bzlink.master.protocol.ScreenCodec
+import com.bzlink.master.session.ConnectionErrors
 import com.bzlink.master.session.DirectEndpoint
 import com.bzlink.master.session.RemoteSession
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +66,9 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     s.sendSetCodec(codec)
                 } catch (t: Throwable) {
-                    _ui.value = _ui.value.copy(status = "Codec switch failed: ${t.message}")
+                    _ui.value = _ui.value.copy(
+                        status = "Codec switch failed: ${ConnectionErrors.format(t)}",
+                    )
                 }
             }
         }
@@ -94,7 +97,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                     connecting = false,
                     connected = false,
                     frame = null,
-                    status = "Pairing failed: ${t.message}",
+                    status = "Pairing failed: ${ConnectionErrors.format(t)}",
                 )
             }
         }
@@ -111,7 +114,9 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         val endpoint = try {
             DirectEndpoint.parse(hostRaw, portText)
         } catch (t: Throwable) {
-            _ui.value = _ui.value.copy(status = t.message ?: "Invalid host / port.")
+            _ui.value = _ui.value.copy(
+                status = ConnectionErrors.format(t, fallback = "Invalid host / port."),
+            )
             return
         }
         // Normalize UI so a paste like "100.x:19500 (Tailscale)" becomes host + port fields.
@@ -139,7 +144,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                     connecting = false,
                     connected = false,
                     frame = null,
-                    status = "Connect failed: ${t.message}",
+                    status = "Connect failed: ${ConnectionErrors.format(t)}",
                 )
             }
         }
@@ -183,7 +188,9 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                     status = "Sent ${text.length} chars to Client clipboard.",
                 )
             } catch (t: Throwable) {
-                _ui.value = _ui.value.copy(status = "Clipboard send failed: ${t.message}")
+                _ui.value = _ui.value.copy(
+                    status = "Clipboard send failed: ${ConnectionErrors.format(t)}",
+                )
             }
         }
     }
@@ -199,7 +206,9 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                 session?.requestClipboard()
                 _ui.value = _ui.value.copy(status = "Requested Client clipboard…")
             } catch (t: Throwable) {
-                _ui.value = _ui.value.copy(status = "Clipboard request failed: ${t.message}")
+                _ui.value = _ui.value.copy(
+                    status = "Clipboard request failed: ${ConnectionErrors.format(t)}",
+                )
             }
         }
     }
