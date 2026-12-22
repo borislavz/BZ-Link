@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
+using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 using BzLink.Protocol;
 
@@ -13,6 +14,7 @@ internal sealed class RemoteSession : IAsyncDisposable
     private CancellationTokenSource? _cts;
     private Task? _receiveLoop;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly SemaphoreSlim _fileLock = new(1, 1);
     private readonly VideoDecoder _decoder = new();
     private ScreenCodec _preferredCodec = ScreenCodec.Vp8;
     private int _framesInWindow;
@@ -21,6 +23,10 @@ internal sealed class RemoteSession : IAsyncDisposable
     private bool _sessionActive;
     /// <summary>1 while a decoded frame is waiting for / being painted by the UI.</summary>
     private int _framePaintPending;
+
+    private TaskCompletionSource<FileAckMessage>? _fileAckWaiter;
+    private TaskCompletionSource<string>? _downloadDoneWaiter;
+    private IncomingDownload? _download;
 
     public string MachineName { get; private set; } = "";
     public int ScreenWidth { get; private set; }
@@ -148,6 +154,79 @@ internal sealed class RemoteSession : IAsyncDisposable
             return true;
         }
 
+        if (msg.Type == MessageType.FileAck)
+        {
+            var ack = FileAckMessage.Decode(msg.Payload);
+            _fileAckWaiter?.TrySetResult(ack);
+            return true;
+        }
+
+        if (msg.Type == MessageType.FileOffer)
+        {
+            try
+            {
+                var offer = FileOfferMessage.Decode(msg.Payload);
+                if (offer.Direction != FileTransferDirection.ClientToMaster)
+                {
+                    _ = SendAsync(MessageType.FileAck,
+                        new FileAckMessage(offer.TransferId, FileAckStatus.Error, "Unexpected download direction.").Encode());
+                    return true;
+                }
+
+                _download?.Dispose();
+                _download = new IncomingDownload(offer);
+                StatusChanged?.Invoke($"Downloading {offer.FileName} ({offer.FileSize} bytes)…");
+                _ = SendAsync(MessageType.FileAck,
+                    new FileAckMessage(offer.TransferId, FileAckStatus.Accepted, "ok").Encode());
+            }
+            catch (Exception ex)
+            {
+                _download?.Dispose();
+                _download = null;
+                StatusChanged?.Invoke($"Download offer failed: {ex.Message}");
+            }
+
+            return true;
+        }
+
+        if (msg.Type == MessageType.FileChunk)
+        {
+            var download = _download;
+            if (download is null)
+                return true;
+            try
+            {
+                var chunk = FileChunkMessage.Decode(msg.Payload);
+                download.WriteChunk(chunk);
+                if (download.NextChunkIndex < download.TotalChunks)
+                {
+                    StatusChanged?.Invoke(
+                        $"Downloading {download.FileName}: {download.NextChunkIndex}/{download.TotalChunks}…");
+                    return true;
+                }
+
+                var dest = download.FinalizeToDownloads();
+                download.Dispose();
+                _download = null;
+                _ = SendAsync(MessageType.FileAck,
+                    new FileAckMessage(chunk.TransferId, FileAckStatus.Complete, dest).Encode());
+                StatusChanged?.Invoke($"Downloaded to {dest}");
+                _downloadDoneWaiter?.TrySetResult(dest);
+            }
+            catch (Exception ex)
+            {
+                var id = download.TransferId;
+                download.Dispose();
+                _download = null;
+                _ = SendAsync(MessageType.FileAck,
+                    new FileAckMessage(id, FileAckStatus.Error, ex.Message).Encode());
+                StatusChanged?.Invoke($"Download failed: {ex.Message}");
+                _fileAckWaiter?.TrySetResult(new FileAckMessage(id, FileAckStatus.Error, ex.Message));
+            }
+
+            return true;
+        }
+
         return msg.Type != MessageType.Disconnect;
     }
 
@@ -193,6 +272,141 @@ internal sealed class RemoteSession : IAsyncDisposable
 
     public Task RequestClipboardAsync() =>
         SendAsync(MessageType.ClipboardRequest, Array.Empty<byte>());
+
+    /// <summary>Upload a local file to the Client Desktop (single file).</summary>
+    public async Task UploadFileAsync(string localPath, CancellationToken ct = default)
+    {
+        await _fileLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var info = new FileInfo(localPath);
+            if (!info.Exists)
+                throw new FileNotFoundException("File not found.", localPath);
+
+            var transferId = (uint)Random.Shared.Next(1, int.MaxValue);
+            var totalChunks = info.Length == 0
+                ? 1u
+                : (uint)((info.Length + FileTransferConstants.ChunkBytes - 1) / FileTransferConstants.ChunkBytes);
+            var offer = new FileOfferMessage(
+                transferId,
+                FileTransferDirection.MasterToClient,
+                info.Length,
+                totalChunks,
+                info.Name);
+
+            var accepted = await SendAndWaitAckAsync(MessageType.FileOffer, offer.Encode(), transferId, ct)
+                .ConfigureAwait(false);
+            if (accepted.Status != FileAckStatus.Accepted)
+                throw new InvalidOperationException(accepted.Message is { Length: > 0 } ? accepted.Message : "Upload rejected.");
+
+            StatusChanged?.Invoke($"Uploading {info.Name}…");
+            await using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var buffer = new byte[FileTransferConstants.ChunkBytes];
+            uint index = 0;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var read = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                byte[] data;
+                if (info.Length == 0)
+                {
+                    data = Array.Empty<byte>();
+                }
+                else
+                {
+                    if (read <= 0)
+                        break;
+                    data = buffer.AsSpan(0, read).ToArray();
+                }
+
+                await SendAsync(MessageType.FileChunk, new FileChunkMessage(transferId, index, data).Encode())
+                    .ConfigureAwait(false);
+                index++;
+                StatusChanged?.Invoke($"Uploading {info.Name}: {index}/{totalChunks}…");
+                if (info.Length == 0 || index >= totalChunks)
+                    break;
+            }
+
+            var complete = await WaitAckAsync(transferId, ct).ConfigureAwait(false);
+            if (complete.Status != FileAckStatus.Complete)
+                throw new InvalidOperationException(complete.Message is { Length: > 0 } ? complete.Message : "Upload failed.");
+
+            StatusChanged?.Invoke(
+                string.IsNullOrWhiteSpace(complete.Message)
+                    ? $"Uploaded {info.Name} to Client Desktop."
+                    : $"Uploaded to Client Desktop: {complete.Message}");
+        }
+        finally
+        {
+            _fileAckWaiter = null;
+            _fileLock.Release();
+        }
+    }
+
+    /// <summary>Ask Client to pick a file; save it under Master Downloads.</summary>
+    public async Task RequestDownloadAsync(CancellationToken ct = default)
+    {
+        await _fileLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            StatusChanged?.Invoke("Waiting for Client to pick a file…");
+            var ackWaiter = new TaskCompletionSource<FileAckMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var doneWaiter = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _fileAckWaiter = ackWaiter;
+            _downloadDoneWaiter = doneWaiter;
+            await SendAsync(MessageType.FilePickRequest, Array.Empty<byte>()).ConfigureAwait(false);
+
+            using var reg1 = ct.Register(() => ackWaiter.TrySetCanceled(ct));
+            using var reg2 = ct.Register(() => doneWaiter.TrySetCanceled(ct));
+            var finished = await Task.WhenAny(ackWaiter.Task, doneWaiter.Task).ConfigureAwait(false);
+            if (finished == ackWaiter.Task)
+            {
+                var ack = await ackWaiter.Task.ConfigureAwait(false);
+                if (ack.Status == FileAckStatus.Cancelled)
+                    StatusChanged?.Invoke("Download cancelled.");
+                else if (ack.Status == FileAckStatus.Error)
+                    StatusChanged?.Invoke($"Download failed: {ack.Message}");
+                // Accepted/Complete acks from an overlapping upload path are ignored here.
+            }
+            else
+            {
+                await doneWaiter.Task.ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _fileAckWaiter = null;
+            _downloadDoneWaiter = null;
+            _fileLock.Release();
+        }
+    }
+
+    private async Task<FileAckMessage> SendAndWaitAckAsync(
+        MessageType type,
+        byte[] payload,
+        uint transferId,
+        CancellationToken ct)
+    {
+        var waiter = new TaskCompletionSource<FileAckMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fileAckWaiter = waiter;
+        await SendAsync(type, payload).ConfigureAwait(false);
+        using var reg = ct.Register(() => waiter.TrySetCanceled(ct));
+        var ack = await waiter.Task.ConfigureAwait(false);
+        if (ack.TransferId != 0 && ack.TransferId != transferId && ack.Status != FileAckStatus.Error)
+            throw new InvalidOperationException("Unexpected file ack transfer id.");
+        return ack;
+    }
+
+    private async Task<FileAckMessage> WaitAckAsync(uint transferId, CancellationToken ct)
+    {
+        var waiter = new TaskCompletionSource<FileAckMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fileAckWaiter = waiter;
+        using var reg = ct.Register(() => waiter.TrySetCanceled(ct));
+        var ack = await waiter.Task.ConfigureAwait(false);
+        if (ack.TransferId != 0 && ack.TransferId != transferId && ack.Status != FileAckStatus.Error)
+            throw new InvalidOperationException("Unexpected file ack transfer id.");
+        return ack;
+    }
 
     private static ScreenCodec NormalizeCodec(ScreenCodec value) =>
         value is ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1
@@ -248,7 +462,97 @@ internal sealed class RemoteSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await DisconnectAsync().ConfigureAwait(false);
+        _download?.Dispose();
+        _download = null;
         _decoder.Dispose();
         _sendLock.Dispose();
+        _fileLock.Dispose();
+    }
+
+    private sealed class IncomingDownload : IDisposable
+    {
+        private readonly string _tempPath;
+        private FileStream? _stream;
+        private long _received;
+
+        public uint TransferId { get; }
+        public string FileName { get; }
+        public long FileSize { get; }
+        public uint TotalChunks { get; }
+        public uint NextChunkIndex { get; private set; }
+
+        public IncomingDownload(FileOfferMessage offer)
+        {
+            TransferId = offer.TransferId;
+            FileName = offer.FileName;
+            FileSize = offer.FileSize;
+            TotalChunks = offer.TotalChunks;
+            _tempPath = Path.Combine(Path.GetTempPath(), $"bzlink-download-{offer.TransferId:x8}.partial");
+            _stream = new FileStream(_tempPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        }
+
+        public void WriteChunk(FileChunkMessage chunk)
+        {
+            if (chunk.TransferId != TransferId)
+                throw new InvalidOperationException("Transfer id mismatch.");
+            if (chunk.ChunkIndex != NextChunkIndex)
+                throw new InvalidOperationException($"Expected chunk {NextChunkIndex}, got {chunk.ChunkIndex}.");
+            if (_stream is null)
+                throw new ObjectDisposedException(nameof(IncomingDownload));
+            _stream.Write(chunk.Data, 0, chunk.Data.Length);
+            _received += chunk.Data.Length;
+            NextChunkIndex++;
+        }
+
+        public string FinalizeToDownloads()
+        {
+            if (_stream is null)
+                throw new ObjectDisposedException(nameof(IncomingDownload));
+            if (NextChunkIndex != TotalChunks)
+                throw new InvalidOperationException($"Missing chunks: got {NextChunkIndex} of {TotalChunks}.");
+            if (FileSize >= 0 && _received != FileSize)
+                throw new InvalidOperationException($"Size mismatch: got {_received}, expected {FileSize}.");
+
+            _stream.Dispose();
+            _stream = null;
+
+            var downloads = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Downloads");
+            Directory.CreateDirectory(downloads);
+            var dest = UniquePath(downloads, FileName);
+            File.Move(_tempPath, dest, overwrite: false);
+            return dest;
+        }
+
+        private static string UniquePath(string dir, string fileName)
+        {
+            var safe = FileOfferMessage.SanitizeFileName(fileName);
+            var dest = Path.Combine(dir, safe);
+            if (!File.Exists(dest))
+                return dest;
+            var stem = Path.GetFileNameWithoutExtension(safe);
+            var ext = Path.GetExtension(safe);
+            for (var i = 2; i < 10_000; i++)
+            {
+                dest = Path.Combine(dir, $"{stem} ({i}){ext}");
+                if (!File.Exists(dest))
+                    return dest;
+            }
+
+            return Path.Combine(dir, $"{stem}-{Guid.NewGuid():N}{ext}");
+        }
+
+        public void Dispose()
+        {
+            try { _stream?.Dispose(); } catch { /* ignore */ }
+            _stream = null;
+            try
+            {
+                if (File.Exists(_tempPath))
+                    File.Delete(_tempPath);
+            }
+            catch { /* ignore */ }
+        }
     }
 }

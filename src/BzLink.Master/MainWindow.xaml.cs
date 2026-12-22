@@ -284,6 +284,56 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void Upload_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is null || !_connected) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "BZ Link — upload file to Client Desktop",
+            CheckFileExists = true,
+            Multiselect = false,
+        };
+        if (dlg.ShowDialog(this) != true)
+            return;
+
+        UploadButton.IsEnabled = false;
+        DownloadButton.IsEnabled = false;
+        try
+        {
+            StatusText.Text = $"Uploading {System.IO.Path.GetFileName(dlg.FileName)}…";
+            await _session.UploadFileAsync(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Upload failed: {ex.Message}";
+        }
+        finally
+        {
+            UploadButton.IsEnabled = _connected;
+            DownloadButton.IsEnabled = _connected;
+        }
+    }
+
+    private async void Download_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is null || !_connected) return;
+        UploadButton.IsEnabled = false;
+        DownloadButton.IsEnabled = false;
+        try
+        {
+            await _session.RequestDownloadAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Download failed: {ex.Message}";
+        }
+        finally
+        {
+            UploadButton.IsEnabled = _connected;
+            DownloadButton.IsEnabled = _connected;
+        }
+    }
+
     private void SetConnectedUi(bool connecting)
     {
         var idle = !_connected && !connecting;
@@ -295,6 +345,8 @@ public partial class MainWindow : Window
         RefreshButton.IsEnabled = idle;
         ClipToRemoteButton.IsEnabled = _connected;
         ClipFromRemoteButton.IsEnabled = _connected;
+        UploadButton.IsEnabled = _connected;
+        DownloadButton.IsEnabled = _connected;
     }
 
     private async Task DisposeSessionAsync()

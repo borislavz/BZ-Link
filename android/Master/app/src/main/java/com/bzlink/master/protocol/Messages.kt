@@ -166,3 +166,144 @@ data class ClipboardMessage(val text: String) {
         }
     }
 }
+
+object FileTransferConstants {
+    const val CHUNK_BYTES: Int = 512 * 1024
+}
+
+enum class FileTransferDirection(val id: Byte) {
+    MasterToClient(0),
+    ClientToMaster(1);
+
+    companion object {
+        fun fromId(id: Byte): FileTransferDirection =
+            entries.firstOrNull { it.id == id } ?: MasterToClient
+    }
+}
+
+enum class FileAckStatus(val id: Byte) {
+    Accepted(0),
+    Complete(1),
+    Error(2),
+    Cancelled(3);
+
+    companion object {
+        fun fromId(id: Byte): FileAckStatus =
+            entries.firstOrNull { it.id == id } ?: Error
+    }
+}
+
+data class FileOfferMessage(
+    val transferId: UInt,
+    val direction: FileTransferDirection,
+    val fileSize: Long,
+    val totalChunks: UInt,
+    val fileName: String,
+) {
+    fun encode(): ByteArray {
+        val nameBytes = sanitizeFileName(fileName).toByteArray(StandardCharsets.UTF_8)
+        require(nameBytes.size <= 512) { "File name too long." }
+        val buf = ByteBuffer.allocate(1 + 4 + 8 + 4 + 2 + nameBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(direction.id)
+        buf.putInt(transferId.toInt())
+        buf.putLong(fileSize)
+        buf.putInt(totalChunks.toInt())
+        buf.putShort(nameBytes.size.toShort())
+        buf.put(nameBytes)
+        return buf.array()
+    }
+
+    companion object {
+        fun sanitizeFileName(name: String?): String {
+            var leaf = (name ?: "file").replace('\\', '/').substringAfterLast('/')
+            if (leaf.isBlank()) leaf = "file"
+            val invalid = charArrayOf('<', '>', ':', '"', '|', '?', '*')
+            for (c in invalid) leaf = leaf.replace(c, '_')
+            return leaf
+        }
+
+        fun decode(data: ByteArray): FileOfferMessage {
+            require(data.size >= 19) { "FileOffer too short." }
+            val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            val direction = FileTransferDirection.fromId(buf.get())
+            val id = buf.int.toUInt()
+            val size = buf.long
+            val chunks = buf.int.toUInt()
+            val nameLen = buf.short.toInt() and 0xFFFF
+            require(data.size >= 19 + nameLen) { "FileOffer name truncated." }
+            val nameBytes = ByteArray(nameLen)
+            buf.get(nameBytes)
+            return FileOfferMessage(
+                id,
+                direction,
+                size,
+                chunks,
+                sanitizeFileName(String(nameBytes, StandardCharsets.UTF_8)),
+            )
+        }
+    }
+}
+
+data class FileChunkMessage(
+    val transferId: UInt,
+    val chunkIndex: UInt,
+    val data: ByteArray,
+) {
+    fun encode(): ByteArray {
+        val buf = ByteBuffer.allocate(12 + data.size).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(transferId.toInt())
+        buf.putInt(chunkIndex.toInt())
+        buf.putInt(data.size)
+        buf.put(data)
+        return buf.array()
+    }
+
+    companion object {
+        fun decode(payload: ByteArray): FileChunkMessage {
+            require(payload.size >= 12) { "FileChunk too short." }
+            val buf = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+            val id = buf.int.toUInt()
+            val index = buf.int.toUInt()
+            val len = buf.int
+            require(payload.size >= 12 + len) { "FileChunk data truncated." }
+            val data = ByteArray(len)
+            buf.get(data)
+            return FileChunkMessage(id, index, data)
+        }
+    }
+}
+
+data class FileAckMessage(
+    val transferId: UInt,
+    val status: FileAckStatus,
+    val message: String,
+) {
+    fun encode(): ByteArray {
+        var msgBytes = message.toByteArray(StandardCharsets.UTF_8)
+        if (msgBytes.size > 1024) msgBytes = msgBytes.copyOf(1024)
+        val buf = ByteBuffer.allocate(4 + 1 + 2 + msgBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(transferId.toInt())
+        buf.put(status.id)
+        buf.putShort(msgBytes.size.toShort())
+        buf.put(msgBytes)
+        return buf.array()
+    }
+
+    companion object {
+        fun decode(data: ByteArray): FileAckMessage {
+            require(data.size >= 7) { "FileAck too short." }
+            val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            val id = buf.int.toUInt()
+            val status = FileAckStatus.fromId(buf.get())
+            val msgLen = buf.short.toInt() and 0xFFFF
+            val message = if (data.size >= 7 + msgLen) {
+                val bytes = ByteArray(msgLen)
+                buf.get(bytes)
+                String(bytes, StandardCharsets.UTF_8)
+            } else {
+                ""
+            }
+            return FileAckMessage(id, status, message)
+        }
+    }
+}

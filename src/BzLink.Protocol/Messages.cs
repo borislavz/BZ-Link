@@ -220,3 +220,132 @@ public readonly record struct ClipboardMessage(string Text)
         return new ClipboardMessage(Encoding.UTF8.GetString(data));
     }
 }
+
+/// <summary>Preferred file-chunk payload size (well under <see cref="FramedMessage.MaxPayloadBytes"/>).</summary>
+public static class FileTransferConstants
+{
+    public const int ChunkBytes = 512 * 1024;
+}
+
+public enum FileTransferDirection : byte
+{
+    MasterToClient = 0,
+    ClientToMaster = 1,
+}
+
+public enum FileAckStatus : byte
+{
+    Accepted = 0,
+    Complete = 1,
+    Error = 2,
+    Cancelled = 3,
+}
+
+/// <summary>Start of a single-file transfer.</summary>
+public readonly record struct FileOfferMessage(
+    uint TransferId,
+    FileTransferDirection Direction,
+    long FileSize,
+    uint TotalChunks,
+    string FileName)
+{
+    public byte[] Encode()
+    {
+        var nameBytes = Encoding.UTF8.GetBytes(SanitizeFileName(FileName));
+        if (nameBytes.Length > 512)
+            throw new InvalidOperationException("File name too long.");
+        var buffer = new byte[1 + 4 + 8 + 4 + 2 + nameBytes.Length];
+        buffer[0] = (byte)Direction;
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(1), TransferId);
+        BinaryPrimitives.WriteInt64LittleEndian(buffer.AsSpan(5), FileSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(13), TotalChunks);
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(17), (ushort)nameBytes.Length);
+        nameBytes.CopyTo(buffer.AsSpan(19));
+        return buffer;
+    }
+
+    public static FileOfferMessage Decode(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 19)
+            throw new InvalidOperationException("FileOffer too short.");
+        var direction = (FileTransferDirection)data[0];
+        var id = BinaryPrimitives.ReadUInt32LittleEndian(data[1..]);
+        var size = BinaryPrimitives.ReadInt64LittleEndian(data[5..]);
+        var chunks = BinaryPrimitives.ReadUInt32LittleEndian(data[13..]);
+        var nameLen = BinaryPrimitives.ReadUInt16LittleEndian(data[17..]);
+        if (data.Length < 19 + nameLen)
+            throw new InvalidOperationException("FileOffer name truncated.");
+        var name = SanitizeFileName(Encoding.UTF8.GetString(data.Slice(19, nameLen)));
+        return new FileOfferMessage(id, direction, size, chunks, name);
+    }
+
+    public static string SanitizeFileName(string? name)
+    {
+        var leaf = Path.GetFileName((name ?? "file").Replace('\\', '/'));
+        if (string.IsNullOrWhiteSpace(leaf))
+            leaf = "file";
+        foreach (var c in Path.GetInvalidFileNameChars())
+            leaf = leaf.Replace(c, '_');
+        return leaf;
+    }
+}
+
+/// <summary>One chunk of a single-file transfer.</summary>
+public readonly record struct FileChunkMessage(uint TransferId, uint ChunkIndex, byte[] Data)
+{
+    public byte[] Encode()
+    {
+        var data = Data ?? Array.Empty<byte>();
+        if (data.Length > FramedMessage.MaxPayloadBytes - 12)
+            throw new InvalidOperationException($"File chunk too large: {data.Length}");
+        var buffer = new byte[12 + data.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(0), TransferId);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(4), ChunkIndex);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(8), (uint)data.Length);
+        data.CopyTo(buffer.AsSpan(12));
+        return buffer;
+    }
+
+    public static FileChunkMessage Decode(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 12)
+            throw new InvalidOperationException("FileChunk too short.");
+        var id = BinaryPrimitives.ReadUInt32LittleEndian(data);
+        var index = BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
+        var len = BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
+        if (data.Length < 12 + len)
+            throw new InvalidOperationException("FileChunk data truncated.");
+        var payload = data.Slice(12, (int)len).ToArray();
+        return new FileChunkMessage(id, index, payload);
+    }
+}
+
+/// <summary>Accept / complete / error / cancel for a file transfer.</summary>
+public readonly record struct FileAckMessage(uint TransferId, FileAckStatus Status, string Message)
+{
+    public byte[] Encode()
+    {
+        var msgBytes = Encoding.UTF8.GetBytes(Message ?? string.Empty);
+        if (msgBytes.Length > 1024)
+            msgBytes = msgBytes.AsSpan(0, 1024).ToArray();
+        var buffer = new byte[4 + 1 + 2 + msgBytes.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(0), TransferId);
+        buffer[4] = (byte)Status;
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(5), (ushort)msgBytes.Length);
+        msgBytes.CopyTo(buffer.AsSpan(7));
+        return buffer;
+    }
+
+    public static FileAckMessage Decode(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 7)
+            throw new InvalidOperationException("FileAck too short.");
+        var id = BinaryPrimitives.ReadUInt32LittleEndian(data);
+        var status = (FileAckStatus)data[4];
+        var msgLen = BinaryPrimitives.ReadUInt16LittleEndian(data[5..]);
+        var message = data.Length >= 7 + msgLen
+            ? Encoding.UTF8.GetString(data.Slice(7, msgLen))
+            : string.Empty;
+        return new FileAckMessage(id, status, message);
+    }
+}

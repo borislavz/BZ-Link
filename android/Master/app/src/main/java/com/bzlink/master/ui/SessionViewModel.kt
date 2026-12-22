@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -225,6 +226,40 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
             } catch (t: Throwable) {
                 _ui.value = _ui.value.copy(
                     status = "Clipboard send failed: ${ConnectionErrors.format(t)}",
+                )
+            }
+        }
+    }
+
+    /** Upload: send one local file to Client Desktop. */
+    fun uploadUri(uri: Uri) {
+        if (!_ui.value.connected || session == null) {
+            _ui.value = _ui.value.copy(status = "Connect first, then tap Upload.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                session?.uploadFile(getApplication(), uri)
+            } catch (t: Throwable) {
+                _ui.value = _ui.value.copy(
+                    status = "Upload failed: ${ConnectionErrors.format(t)}",
+                )
+            }
+        }
+    }
+
+    /** Download: Client picks a file; save under Master Downloads. */
+    fun requestDownload() {
+        if (!_ui.value.connected || session == null) {
+            _ui.value = _ui.value.copy(status = "Connect first, then tap Download.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                session?.requestDownload(getApplication())
+            } catch (t: Throwable) {
+                _ui.value = _ui.value.copy(
+                    status = "Download failed: ${ConnectionErrors.format(t)}",
                 )
             }
         }

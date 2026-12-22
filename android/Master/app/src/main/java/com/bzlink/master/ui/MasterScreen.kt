@@ -1,8 +1,12 @@
 package com.bzlink.master.ui
 
 import android.app.Activity
+import android.net.Uri
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -76,6 +81,11 @@ private val Muted = Color(0xFF9AA0A6)
 fun MasterApp(viewModel: SessionViewModel) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
         val state by viewModel.ui.collectAsState()
+        val pickUpload = rememberLauncherForActivityResult(
+            ActivityResultContracts.GetContent(),
+        ) { uri: Uri? ->
+            if (uri != null) viewModel.uploadUri(uri)
+        }
         MasterScreen(
             state = state,
             onHostChanged = viewModel::onHostChanged,
@@ -87,6 +97,8 @@ fun MasterApp(viewModel: SessionViewModel) {
             onToggleSelectMode = viewModel::toggleSelectMode,
             onClipToRemote = viewModel::sendClipboardToRemote,
             onClipFromRemote = viewModel::syncClipboardFromRemote,
+            onUpload = { pickUpload.launch("*/*") },
+            onDownload = viewModel::requestDownload,
             onSelectComplete = viewModel::completeSelectDrag,
             onMove = viewModel::sendMouseMove,
             onButton = { x, y, down, button -> viewModel.sendMouseButton(x, y, down, button) },
@@ -108,6 +120,8 @@ fun MasterScreen(
     onToggleSelectMode: () -> Unit,
     onClipToRemote: () -> Unit,
     onClipFromRemote: () -> Unit,
+    onUpload: () -> Unit,
+    onDownload: () -> Unit,
     onSelectComplete: (Int, Int, Int, Int) -> Unit,
     onMove: (Int, Int) -> Unit,
     onButton: (Int, Int, Boolean, MouseButtonKind) -> Unit,
@@ -145,88 +159,103 @@ fun MasterScreen(
             .statusBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
+        // Order: brand → Disconnect → codec → Copy/Paste → Upload/Download → Select/Keyboard.
+        // Host/port/Connect are the leftmost connection controls in the form below when idle.
+        // Scroll the action cluster; keep Exit pinned so Download is reachable.
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = "BZ Link",
-                color = Fg,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (!state.connected) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    color = Muted,
-                    fontSize = 12.sp,
+                    text = "BZ Link",
+                    color = Fg,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
-            }
-            Spacer(Modifier.weight(1f))
-
-            Box {
-                TextButton(
-                    onClick = { codecMenuOpen = true },
-                    enabled = !state.connecting,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Text(state.selectedCodec.name.uppercase(), color = Fg, fontSize = 12.sp)
-                }
-                DropdownMenu(
-                    expanded = codecMenuOpen,
-                    onDismissRequest = { codecMenuOpen = false },
-                ) {
-                    // Lowest → highest expected visual quality (JPEG separate; then VP8 < VP9 < AV1).
-                    listOf(
-                        ScreenCodec.Jpeg to "JPEG (lowest)",
-                        ScreenCodec.Vp8 to "VP8",
-                        ScreenCodec.Vp9 to "VP9",
-                        ScreenCodec.Av1 to "AV1 (highest)",
-                    ).forEach { (codec, label) ->
-                        DropdownMenuItem(
-                            text = { Text(label) },
-                            onClick = {
-                                codecMenuOpen = false
-                                onCodecSelected(codec)
-                            },
-                        )
-                    }
-                }
-            }
-
-            if (state.connected) {
-                // Select = drag-rectangle → Client left-drag + Ctrl+C + pull clipboard.
-                // Copy = Ctrl+C (optional for existing selection) then Client → Android.
-                // Paste = Android → Client.
-                IconButton(
-                    onClick = onToggleSelectMode,
-                    modifier = if (state.selectMode) {
-                        Modifier.background(Accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
-                    } else {
-                        Modifier
-                    },
-                ) {
-                    Icon(
-                        Icons.Default.HighlightAlt,
-                        contentDescription = if (state.selectMode) "Select mode on" else "Select mode off",
-                        tint = if (state.selectMode) Accent else Fg,
+                if (!state.connected) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        color = Muted,
+                        fontSize = 12.sp,
                     )
                 }
-                TextButton(
-                    onClick = onClipFromRemote,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Text("Copy", color = Fg, fontSize = 12.sp)
+
+                if (state.connected) {
+                    TextButton(
+                        onClick = onDisconnect,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text("Disconnect", color = Fg, fontSize = 12.sp)
+                    }
                 }
-                TextButton(
-                    onClick = onClipToRemote,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Text("Paste", color = Fg, fontSize = 12.sp)
+
+                Box {
+                    TextButton(
+                        onClick = { codecMenuOpen = true },
+                        enabled = !state.connecting,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(state.selectedCodec.name.uppercase(), color = Fg, fontSize = 12.sp)
+                    }
+                    DropdownMenu(
+                        expanded = codecMenuOpen,
+                        onDismissRequest = { codecMenuOpen = false },
+                    ) {
+                        listOf(
+                            ScreenCodec.Jpeg to "JPEG (lowest)",
+                            ScreenCodec.Vp8 to "VP8",
+                            ScreenCodec.Vp9 to "VP9",
+                            ScreenCodec.Av1 to "AV1 (highest)",
+                        ).forEach { (codec, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    codecMenuOpen = false
+                                    onCodecSelected(codec)
+                                },
+                            )
+                        }
+                    }
                 }
-                IconButton(onClick = onToggleKeyboard) {
-                    Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)
+
+                if (state.connected) {
+                    TextButton(
+                        onClick = onClipFromRemote,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text("Copy", color = Fg, fontSize = 12.sp)
+                    }
+                    TextButton(
+                        onClick = onClipToRemote,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text("Paste", color = Fg, fontSize = 12.sp)
+                    }
+                    IconButton(
+                        onClick = onToggleSelectMode,
+                        modifier = if (state.selectMode) {
+                            Modifier.background(Accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        Icon(
+                            Icons.Default.HighlightAlt,
+                            contentDescription = if (state.selectMode) "Select mode on" else "Select mode off",
+                            tint = if (state.selectMode) Accent else Fg,
+                        )
+                    }
+                    IconButton(onClick = onToggleKeyboard) {
+                        Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)
+                    }
                 }
             }
 
@@ -249,6 +278,31 @@ fun MasterScreen(
             }
         }
 
+        // Keep Upload/Download on a second strip when connected so labels stay visible on narrow phones
+        // (single-row scroll was collapsing later TextButtons to 0-height in the accessibility tree).
+        if (state.connected) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TextButton(
+                    onClick = onUpload,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text("Upload", color = Fg, fontSize = 12.sp)
+                }
+                TextButton(
+                    onClick = onDownload,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text("Download", color = Fg, fontSize = 12.sp)
+                }
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -262,22 +316,6 @@ fun MasterScreen(
                 modifier = Modifier.weight(1f),
                 maxLines = 2,
             )
-            if (state.connected) {
-                Button(
-                    onClick = onDisconnect,
-                    colors = ButtonDefaults.buttonColors(containerColor = Panel),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LinkOff,
-                        contentDescription = "Disconnect",
-                        tint = Fg,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
         }
 
         // Host/Port sit under the top bar so the soft keyboard does not cover them.
@@ -457,7 +495,7 @@ fun MasterScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "When connected: Select drag-copies remote text; Copy pulls PC clipboard here; Paste sends phone clipboard to PC.",
+                        "When connected: Copy/Paste sync clipboard; Upload sends a file to Client Desktop; Download asks Client to pick a file into phone Downloads.",
                         color = Muted.copy(alpha = 0.7f),
                         fontSize = 11.sp,
                     )

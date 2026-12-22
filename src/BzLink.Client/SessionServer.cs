@@ -153,68 +153,292 @@ internal sealed class SessionServer : IAsyncDisposable
         CancellationTokenSource sessionCts)
     {
         var ct = sessionCts.Token;
-        while (!ct.IsCancellationRequested)
+        IncomingFileTransfer? upload = null;
+        var fileBusy = 0;
+        try
         {
-            var msg = await FramedMessage.ReadAsync(stream, ct).ConfigureAwait(false);
-            if (msg is null)
+            while (!ct.IsCancellationRequested)
             {
-                sessionCts.Cancel();
-                break;
+                var msg = await FramedMessage.ReadAsync(stream, ct).ConfigureAwait(false);
+                if (msg is null)
+                {
+                    sessionCts.Cancel();
+                    break;
+                }
+
+                switch (msg.Value.Type)
+                {
+                    case MessageType.MouseMove:
+                    {
+                        var m = MouseMoveMessage.Decode(msg.Value.Payload);
+                        injector.Move(m.X, m.Y);
+                        break;
+                    }
+                    case MessageType.MouseButton:
+                    {
+                        var m = MouseButtonMessage.Decode(msg.Value.Payload);
+                        injector.Button(m.X, m.Y, m.Button, m.IsDown);
+                        break;
+                    }
+                    case MessageType.MouseWheel:
+                    {
+                        var m = MouseWheelMessage.Decode(msg.Value.Payload);
+                        injector.Wheel(m.X, m.Y, m.Delta);
+                        break;
+                    }
+                    case MessageType.KeyEvent:
+                    {
+                        var m = KeyEventMessage.Decode(msg.Value.Payload);
+                        injector.Key(m.VirtualKey, m.IsDown);
+                        break;
+                    }
+                    case MessageType.SetCodec:
+                    {
+                        var m = SetCodecMessage.Decode(msg.Value.Payload);
+                        codecSwitch.Request(m.Codec);
+                        Console.WriteLine($"Master requested codec {m.Codec}.");
+                        break;
+                    }
+                    case MessageType.Clipboard:
+                    {
+                        var clip = ClipboardMessage.Decode(msg.Value.Payload);
+                        ClipboardBridge.SetText(clip.Text);
+                        break;
+                    }
+                    case MessageType.ClipboardRequest:
+                    {
+                        var text = ClipboardBridge.GetText();
+                        await writeAsync(MessageType.Clipboard, new ClipboardMessage(text).Encode(), ct)
+                            .ConfigureAwait(false);
+                        break;
+                    }
+                    case MessageType.FileOffer:
+                    {
+                        await HandleUploadOfferAsync(msg.Value.Payload, writeAsync, () => upload, u => upload = u, ct)
+                            .ConfigureAwait(false);
+                        break;
+                    }
+                    case MessageType.FileChunk:
+                    {
+                        await HandleUploadChunkAsync(msg.Value.Payload, writeAsync, () => upload, u => upload = u, ct)
+                            .ConfigureAwait(false);
+                        break;
+                    }
+                    case MessageType.FilePickRequest:
+                    {
+                        if (Interlocked.CompareExchange(ref fileBusy, 1, 0) != 0)
+                        {
+                            await writeAsync(
+                                    MessageType.FileAck,
+                                    new FileAckMessage(0, FileAckStatus.Error, "Another file transfer is in progress.").Encode(),
+                                    ct)
+                                .ConfigureAwait(false);
+                            break;
+                        }
+
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await SendPickedFileAsync(writeAsync, ct).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                Interlocked.Exchange(ref fileBusy, 0);
+                            }
+                        }, ct);
+                        break;
+                    }
+                    case MessageType.FileAck:
+                        // Master ack during Client→Master send is handled inside SendPickedFileAsync via a side channel;
+                        // ignore unexpected acks here.
+                        break;
+                    case MessageType.Disconnect:
+                        Console.WriteLine("Master requested disconnect.");
+                        sessionCts.Cancel();
+                        return;
+                    default:
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            upload?.Dispose();
+        }
+    }
+
+    private static async Task HandleUploadOfferAsync(
+        byte[] payload,
+        Func<MessageType, ReadOnlyMemory<byte>, CancellationToken, Task> writeAsync,
+        Func<IncomingFileTransfer?> getUpload,
+        Action<IncomingFileTransfer?> setUpload,
+        CancellationToken ct)
+    {
+        try
+        {
+            var offer = FileOfferMessage.Decode(payload);
+            if (offer.Direction != FileTransferDirection.MasterToClient)
+            {
+                await writeAsync(
+                        MessageType.FileAck,
+                        new FileAckMessage(offer.TransferId, FileAckStatus.Error, "Unexpected upload direction.").Encode(),
+                        ct)
+                    .ConfigureAwait(false);
+                return;
             }
 
-            switch (msg.Value.Type)
+            getUpload()?.Dispose();
+            setUpload(new IncomingFileTransfer(offer));
+            Console.WriteLine($"Upload offer: {offer.FileName} ({offer.FileSize} bytes, {offer.TotalChunks} chunks).");
+            await writeAsync(
+                    MessageType.FileAck,
+                    new FileAckMessage(offer.TransferId, FileAckStatus.Accepted, "ok").Encode(),
+                    ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            getUpload()?.Dispose();
+            setUpload(null);
+            await writeAsync(
+                    MessageType.FileAck,
+                    new FileAckMessage(0, FileAckStatus.Error, ex.Message).Encode(),
+                    ct)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static async Task HandleUploadChunkAsync(
+        byte[] payload,
+        Func<MessageType, ReadOnlyMemory<byte>, CancellationToken, Task> writeAsync,
+        Func<IncomingFileTransfer?> getUpload,
+        Action<IncomingFileTransfer?> setUpload,
+        CancellationToken ct)
+    {
+        var upload = getUpload();
+        if (upload is null)
+        {
+            await writeAsync(
+                    MessageType.FileAck,
+                    new FileAckMessage(0, FileAckStatus.Error, "No active upload.").Encode(),
+                    ct)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            var chunk = FileChunkMessage.Decode(payload);
+            upload.WriteChunk(chunk);
+            if (upload.NextChunkIndex < upload.TotalChunks)
+                return;
+
+            var dest = upload.FinalizeToDesktop();
+            upload.Dispose();
+            setUpload(null);
+            Console.WriteLine($"Upload complete: {dest}");
+            await writeAsync(
+                    MessageType.FileAck,
+                    new FileAckMessage(chunk.TransferId, FileAckStatus.Complete, dest).Encode(),
+                    ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            var id = upload.TransferId;
+            upload.Dispose();
+            setUpload(null);
+            Console.WriteLine($"Upload failed: {ex.Message}");
+            await writeAsync(
+                    MessageType.FileAck,
+                    new FileAckMessage(id, FileAckStatus.Error, ex.Message).Encode(),
+                    ct)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static async Task SendPickedFileAsync(
+        Func<MessageType, ReadOnlyMemory<byte>, CancellationToken, Task> writeAsync,
+        CancellationToken ct)
+    {
+        var path = FileDialogBridge.PickFile();
+        if (string.IsNullOrEmpty(path))
+        {
+            await writeAsync(
+                    MessageType.FileAck,
+                    new FileAckMessage(0, FileAckStatus.Cancelled, "No file selected.").Encode(),
+                    ct)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
             {
-                case MessageType.MouseMove:
+                await writeAsync(
+                        MessageType.FileAck,
+                        new FileAckMessage(0, FileAckStatus.Error, "File not found.").Encode(),
+                        ct)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            var transferId = (uint)Random.Shared.Next(1, int.MaxValue);
+            var totalChunks = info.Length == 0
+                ? 1u
+                : (uint)((info.Length + FileTransferConstants.ChunkBytes - 1) / FileTransferConstants.ChunkBytes);
+            var offer = new FileOfferMessage(
+                transferId,
+                FileTransferDirection.ClientToMaster,
+                info.Length,
+                totalChunks,
+                info.Name);
+            await writeAsync(MessageType.FileOffer, offer.Encode(), ct).ConfigureAwait(false);
+            Console.WriteLine($"Download send: {info.FullName} ({info.Length} bytes).");
+
+            await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var buffer = new byte[FileTransferConstants.ChunkBytes];
+            uint index = 0;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                byte[] data;
+                if (info.Length == 0)
                 {
-                    var m = MouseMoveMessage.Decode(msg.Value.Payload);
-                    injector.Move(m.X, m.Y);
-                    break;
+                    data = Array.Empty<byte>();
                 }
-                case MessageType.MouseButton:
+                else
                 {
-                    var m = MouseButtonMessage.Decode(msg.Value.Payload);
-                    injector.Button(m.X, m.Y, m.Button, m.IsDown);
-                    break;
+                    var read = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                    if (read <= 0)
+                        break;
+                    data = buffer.AsSpan(0, read).ToArray();
                 }
-                case MessageType.MouseWheel:
-                {
-                    var m = MouseWheelMessage.Decode(msg.Value.Payload);
-                    injector.Wheel(m.X, m.Y, m.Delta);
-                    break;
-                }
-                case MessageType.KeyEvent:
-                {
-                    var m = KeyEventMessage.Decode(msg.Value.Payload);
-                    injector.Key(m.VirtualKey, m.IsDown);
-                    break;
-                }
-                case MessageType.SetCodec:
-                {
-                    var m = SetCodecMessage.Decode(msg.Value.Payload);
-                    codecSwitch.Request(m.Codec);
-                    Console.WriteLine($"Master requested codec {m.Codec}.");
-                    break;
-                }
-                case MessageType.Clipboard:
-                {
-                    var clip = ClipboardMessage.Decode(msg.Value.Payload);
-                    ClipboardBridge.SetText(clip.Text);
-                    break;
-                }
-                case MessageType.ClipboardRequest:
-                {
-                    var text = ClipboardBridge.GetText();
-                    await writeAsync(MessageType.Clipboard, new ClipboardMessage(text).Encode(), ct)
-                        .ConfigureAwait(false);
-                    break;
-                }
-                case MessageType.Disconnect:
-                    Console.WriteLine("Master requested disconnect.");
-                    sessionCts.Cancel();
-                    return;
-                default:
+
+                await writeAsync(MessageType.FileChunk, new FileChunkMessage(transferId, index, data).Encode(), ct)
+                    .ConfigureAwait(false);
+                index++;
+                if (info.Length == 0 || index >= totalChunks)
                     break;
             }
+
+            Console.WriteLine($"Download send finished: {info.Name}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Download send failed: {ex.Message}");
+            try
+            {
+                await writeAsync(
+                        MessageType.FileAck,
+                        new FileAckMessage(0, FileAckStatus.Error, ex.Message).Encode(),
+                        ct)
+                    .ConfigureAwait(false);
+            }
+            catch { /* ignore */ }
         }
     }
 

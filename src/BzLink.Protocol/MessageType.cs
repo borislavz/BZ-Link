@@ -14,5 +14,13 @@ public enum MessageType : byte
     Clipboard = 30,
     /// <summary>Empty request; peer should reply with <see cref="Clipboard"/>.</summary>
     ClipboardRequest = 31,
+    /// <summary>Announce a single-file transfer (name + size + chunk count).</summary>
+    FileOffer = 40,
+    /// <summary>One chunk of file bytes for an in-flight transfer.</summary>
+    FileChunk = 41,
+    /// <summary>Accept / progress / complete / error for a file transfer.</summary>
+    FileAck = 42,
+    /// <summary>Master asks Client to pick a local file (OpenFileDialog) and upload it.</summary>
+    FilePickRequest = 43,
     Disconnect = 90,
 }

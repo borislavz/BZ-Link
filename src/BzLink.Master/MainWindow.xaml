@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="BZ Link Master"
         Icon="pack://application:,,,/Assets/app.png"
-        Height="720" Width="1180"
-        MinHeight="480" MinWidth="900"
+        Height="720" Width="1280"
+        MinHeight="480" MinWidth="1000"
         Background="#1E1F22"
         Foreground="#E8E8E8"
         KeyDown="Window_KeyDown"
@@ -17,9 +17,25 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
+        <!-- Order: brand → connection → codec → Copy/Paste → Upload/Download -->
         <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,8">
             <TextBlock Text="BZ Link" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0"/>
-            <ComboBox x:Name="CodecBox" Width="148" Height="30" Margin="0,0,16,0" SelectedIndex="1"
+            <TextBox x:Name="HostBox" Width="160" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
+                     ToolTip="LAN IP, Tailscale IP (100.x), or MagicDNS name — starts with 100. (editable)"
+                     Text="100." GotFocus="HostBox_GotFocus"/>
+            <TextBox x:Name="PortBox" Width="64" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
+                     ToolTip="Session port (default 19500)" Text="19500"/>
+            <Button x:Name="ConnectButton" Content="Connect direct" Width="110" Height="30" Margin="0,0,8,0"
+                    ToolTip="TCP connect to Client host:port (LAN or Tailscale)"
+                    Click="ConnectButton_Click"/>
+            <Button x:Name="RefreshButton" Content="Refresh LAN" Width="100" Height="30" Margin="0,0,8,0" Click="RefreshButton_Click"/>
+            <Button x:Name="DisconnectButton" Content="Disconnect" Width="90" Height="30" Margin="0,0,8,0" IsEnabled="False" Click="DisconnectButton_Click"/>
+            <Button x:Name="ToggleListButton"
+                    Content="Hide Clients"
+                    Width="100" Height="30" Margin="0,0,16,0"
+                    ToolTip="Collapse or expand the client list"
+                    Click="ToggleListButton_Click"/>
+            <ComboBox x:Name="CodecBox" Width="132" Height="30" Margin="0,0,16,0" SelectedIndex="1"
                       ToolTip="Screen codec, lowest→highest quality (VP8 default). Changeable during a session."
                       SelectionChanged="CodecBox_SelectionChanged">
                 <ComboBoxItem Content="JPEG (lowest)" Tag="jpeg"/>
@@ -27,29 +43,18 @@
                 <ComboBoxItem Content="VP9" Tag="vp9"/>
                 <ComboBoxItem Content="AV1 (highest)" Tag="av1"/>
             </ComboBox>
-            <Button x:Name="ClipFromRemoteButton" Content="Copy" Width="64" Height="30" Margin="0,0,8,0"
+            <Button x:Name="ClipFromRemoteButton" Content="Copy" Width="58" Height="30" Margin="0,0,8,0"
                     ToolTip="Copy: pull Client clipboard text to Master" IsEnabled="False" Click="ClipFromRemote_Click"/>
-            <Button x:Name="ClipToRemoteButton" Content="Paste" Width="64" Height="30" Margin="0,0,16,0"
+            <Button x:Name="ClipToRemoteButton" Content="Paste" Width="58" Height="30" Margin="0,0,16,0"
                     ToolTip="Paste: send Master clipboard text to Client" IsEnabled="False" Click="ClipToRemote_Click"/>
-            <Button x:Name="RefreshButton" Content="Refresh LAN" Width="110" Height="30" Margin="0,0,8,0" Click="RefreshButton_Click"/>
-            <TextBox x:Name="HostBox" Width="180" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
-                     ToolTip="LAN IP, Tailscale IP (100.x), or MagicDNS name — starts with 100. (editable)"
-                     Text="100." GotFocus="HostBox_GotFocus"/>
-            <TextBox x:Name="PortBox" Width="70" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
-                     ToolTip="Session port (default 19500)" Text="19500"/>
-            <Button x:Name="ConnectButton" Content="Connect direct" Width="118" Height="30" Margin="0,0,8,0"
-                    ToolTip="TCP connect to Client host:port (LAN or Tailscale)"
-                    Click="ConnectButton_Click"/>
-            <Button x:Name="DisconnectButton" Content="Disconnect" Width="100" Height="30" Margin="0,0,8,0" IsEnabled="False" Click="DisconnectButton_Click"/>
-            <Button x:Name="ToggleListButton"
-                    Content="Hide Clients"
-                    Width="110" Height="30"
-                    ToolTip="Collapse or expand the client list"
-                    Click="ToggleListButton_Click"/>
+            <Button x:Name="UploadButton" Content="Upload" Width="70" Height="30" Margin="0,0,8,0"
+                    ToolTip="Upload: send one local file to Client Desktop" IsEnabled="False" Click="Upload_Click"/>
+            <Button x:Name="DownloadButton" Content="Download" Width="80" Height="30" Margin="0,0,0,0"
+                    ToolTip="Download: Client picks a file; save to Master Downloads" IsEnabled="False" Click="Download_Click"/>
         </DockPanel>
 
         <TextBlock Grid.Row="1" Margin="0,0,0,8" FontSize="11" Opacity="0.65" TextWrapping="Wrap"
-                   Text="Same LAN or Tailscale: Host + port → Connect direct. UDP discovery does not cross Tailscale — type the Client 100.x IP or MagicDNS name."/>
+                   Text="Same LAN or Tailscale: Host + port → Connect direct. UDP discovery does not cross Tailscale — type the Client 100.x IP or MagicDNS name. Upload → Client Desktop; Download → Master Downloads."/>
 
         <Grid x:Name="ContentGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>

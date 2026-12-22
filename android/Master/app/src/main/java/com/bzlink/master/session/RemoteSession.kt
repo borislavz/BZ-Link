@@ -4,7 +4,15 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.bzlink.master.codec.FrameDecoder
 import com.bzlink.master.codec.FrameDecoderRouter
+import android.content.Context
+import android.net.Uri
 import com.bzlink.master.protocol.ClipboardMessage
+import com.bzlink.master.protocol.FileAckMessage
+import com.bzlink.master.protocol.FileAckStatus
+import com.bzlink.master.protocol.FileChunkMessage
+import com.bzlink.master.protocol.FileOfferMessage
+import com.bzlink.master.protocol.FileTransferConstants
+import com.bzlink.master.protocol.FileTransferDirection
 import com.bzlink.master.protocol.FrameMessage
 import com.bzlink.master.protocol.FramedMessage
 import com.bzlink.master.protocol.HelloAckMessage
@@ -18,6 +26,7 @@ import com.bzlink.master.protocol.MouseWheelMessage
 import com.bzlink.master.protocol.ProtocolConstants
 import com.bzlink.master.protocol.ScreenCodec
 import com.bzlink.master.protocol.SetCodecMessage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +50,7 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
 
 /**
  * Remote session matching Windows BzLink.Master.RemoteSession:
@@ -73,6 +83,11 @@ class RemoteSession(
 
     private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
+
+    private val fileMutex = Mutex()
+    private var fileAckWaiter: CompletableDeferred<FileAckMessage>? = null
+    private var downloadDoneWaiter: CompletableDeferred<String>? = null
+    private var incomingDownload: IncomingDownload? = null
 
     var machineName: String = ""
         private set
@@ -165,6 +180,12 @@ class RemoteSession(
                     MessageType.Clipboard -> {
                         _clipboard.emit(ClipboardMessage.decode(payload).text)
                     }
+                    MessageType.FileAck -> {
+                        val ack = FileAckMessage.decode(payload)
+                        fileAckWaiter?.complete(ack)
+                    }
+                    MessageType.FileOffer -> handleDownloadOffer(payload)
+                    MessageType.FileChunk -> handleDownloadChunk(payload)
                     MessageType.Disconnect -> break
                     else -> Unit
                 }
@@ -197,6 +218,237 @@ class RemoteSession(
 
     suspend fun requestClipboard() =
         sendRaw(MessageType.ClipboardRequest, ByteArray(0))
+
+    suspend fun uploadFile(context: Context, uri: Uri) {
+        fileMutex.withLock {
+            val name = FileDownloads.displayName(context, uri)
+            val size = withContext(Dispatchers.IO) {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                    ?.takeIf { it >= 0 }
+                    ?: context.contentResolver.openInputStream(uri)?.use { input ->
+                        var total = 0L
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                        }
+                        total
+                    }
+                    ?: throw IllegalStateException("Could not read selected file.")
+            }
+            val transferId = Random.nextInt(1, Int.MAX_VALUE).toUInt()
+            val totalChunks = if (size == 0L) {
+                1u
+            } else {
+                ((size + FileTransferConstants.CHUNK_BYTES - 1) / FileTransferConstants.CHUNK_BYTES).toUInt()
+            }
+            val offer = FileOfferMessage(
+                transferId,
+                FileTransferDirection.MasterToClient,
+                size,
+                totalChunks,
+                name,
+            )
+            val accepted = sendAndWaitAck(MessageType.FileOffer, offer.encode())
+            if (accepted.status != FileAckStatus.Accepted) {
+                throw IllegalStateException(
+                    accepted.message.ifBlank { "Upload rejected." },
+                )
+            }
+            _status.value = "Uploading $name…"
+            withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val buffer = ByteArray(FileTransferConstants.CHUNK_BYTES)
+                    var index = 0u
+                    if (size == 0L) {
+                        sendRaw(
+                            MessageType.FileChunk,
+                            FileChunkMessage(transferId, 0u, ByteArray(0)).encode(),
+                        )
+                    } else {
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            val data = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                            sendRaw(
+                                MessageType.FileChunk,
+                                FileChunkMessage(transferId, index, data).encode(),
+                            )
+                            index++
+                            _status.value = "Uploading $name: $index/$totalChunks…"
+                            if (index >= totalChunks) break
+                        }
+                    }
+                } ?: throw IllegalStateException("Could not open selected file.")
+            }
+            val complete = waitAck()
+            if (complete.status != FileAckStatus.Complete) {
+                throw IllegalStateException(complete.message.ifBlank { "Upload failed." })
+            }
+            _status.value = if (complete.message.isNotBlank()) {
+                "Uploaded to Client Desktop: ${complete.message}"
+            } else {
+                "Uploaded $name to Client Desktop."
+            }
+        }
+    }
+
+    suspend fun requestDownload(context: Context) {
+        fileMutex.withLock {
+            _status.value = "Waiting for Client to pick a file…"
+            val ackWaiter = CompletableDeferred<FileAckMessage>()
+            val doneWaiter = CompletableDeferred<String>()
+            fileAckWaiter = ackWaiter
+            downloadDoneWaiter = doneWaiter
+            downloadContext = context.applicationContext
+            try {
+                sendRaw(MessageType.FilePickRequest, ByteArray(0))
+                val first = kotlinx.coroutines.selects.select<Any> {
+                    ackWaiter.onAwait { it }
+                    doneWaiter.onAwait { it }
+                }
+                if (first is FileAckMessage) {
+                    when (first.status) {
+                        FileAckStatus.Cancelled -> _status.value = "Download cancelled."
+                        FileAckStatus.Error ->
+                            _status.value = "Download failed: ${first.message}"
+                        else -> Unit
+                    }
+                }
+            } finally {
+                fileAckWaiter = null
+                downloadDoneWaiter = null
+                downloadContext = null
+            }
+        }
+    }
+
+    private var downloadContext: Context? = null
+
+    private suspend fun handleDownloadOffer(payload: ByteArray) {
+        try {
+            val offer = FileOfferMessage.decode(payload)
+            if (offer.direction != FileTransferDirection.ClientToMaster) {
+                sendRaw(
+                    MessageType.FileAck,
+                    FileAckMessage(offer.transferId, FileAckStatus.Error, "Unexpected download direction.").encode(),
+                )
+                return
+            }
+            val ctx = downloadContext
+                ?: throw IllegalStateException("No download context.")
+            incomingDownload?.close(false)
+            incomingDownload = IncomingDownload(ctx, offer)
+            _status.value = "Downloading ${offer.fileName} (${offer.fileSize} bytes)…"
+            sendRaw(MessageType.FileAck, FileAckMessage(offer.transferId, FileAckStatus.Accepted, "ok").encode())
+        } catch (t: Throwable) {
+            incomingDownload?.close(false)
+            incomingDownload = null
+            _status.value = "Download offer failed: ${ConnectionErrors.format(t)}"
+            fileAckWaiter?.complete(
+                FileAckMessage(0u, FileAckStatus.Error, ConnectionErrors.format(t)),
+            )
+        }
+    }
+
+    private suspend fun handleDownloadChunk(payload: ByteArray) {
+        val download = incomingDownload ?: return
+        try {
+            val chunk = FileChunkMessage.decode(payload)
+            download.write(chunk)
+            if (download.nextChunkIndex < download.totalChunks) {
+                _status.value =
+                    "Downloading ${download.fileName}: ${download.nextChunkIndex}/${download.totalChunks}…"
+                return
+            }
+            val dest = download.finish()
+            incomingDownload = null
+            sendRaw(
+                MessageType.FileAck,
+                FileAckMessage(chunk.transferId, FileAckStatus.Complete, dest).encode(),
+            )
+            _status.value = "Downloaded to $dest"
+            downloadDoneWaiter?.complete(dest)
+        } catch (t: Throwable) {
+            val id = download.transferId
+            download.close(false)
+            incomingDownload = null
+            sendRaw(
+                MessageType.FileAck,
+                FileAckMessage(id, FileAckStatus.Error, ConnectionErrors.format(t)).encode(),
+            )
+            _status.value = "Download failed: ${ConnectionErrors.format(t)}"
+            fileAckWaiter?.complete(
+                FileAckMessage(id, FileAckStatus.Error, ConnectionErrors.format(t)),
+            )
+        }
+    }
+
+    private suspend fun sendAndWaitAck(type: MessageType, payload: ByteArray): FileAckMessage {
+        val waiter = CompletableDeferred<FileAckMessage>()
+        fileAckWaiter = waiter
+        try {
+            sendRaw(type, payload)
+            return waiter.await()
+        } finally {
+            fileAckWaiter = null
+        }
+    }
+
+    private suspend fun waitAck(): FileAckMessage {
+        val waiter = CompletableDeferred<FileAckMessage>()
+        fileAckWaiter = waiter
+        try {
+            return waiter.await()
+        } finally {
+            fileAckWaiter = null
+        }
+    }
+
+    private class IncomingDownload(
+        context: Context,
+        offer: FileOfferMessage,
+    ) {
+        val transferId = offer.transferId
+        val fileName = offer.fileName
+        val fileSize = offer.fileSize
+        val totalChunks = offer.totalChunks
+        var nextChunkIndex = 0u
+            private set
+        private var received = 0L
+        private val sink = FileDownloads.openSink(context, offer.fileName)
+
+        fun write(chunk: FileChunkMessage) {
+            require(chunk.transferId == transferId) { "Transfer id mismatch." }
+            require(chunk.chunkIndex == nextChunkIndex) {
+                "Expected chunk $nextChunkIndex, got ${chunk.chunkIndex}."
+            }
+            sink.output.write(chunk.data)
+            received += chunk.data.size
+            nextChunkIndex++
+        }
+
+        fun finish(): String {
+            require(nextChunkIndex == totalChunks) {
+                "Missing chunks: got $nextChunkIndex of $totalChunks."
+            }
+            require(fileSize < 0 || received == fileSize) {
+                "Size mismatch: got $received, expected $fileSize."
+            }
+            sink.output.flush()
+            sink.finish(true)
+            return sink.displayPath
+        }
+
+        fun close(ok: Boolean) {
+            try {
+                sink.output.close()
+            } catch (_: Throwable) {
+            }
+            sink.finish(ok)
+        }
+    }
 
     suspend fun sendSetCodec(codec: ScreenCodec) {
         preferredCodec = codec

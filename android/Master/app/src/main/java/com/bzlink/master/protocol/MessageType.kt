@@ -14,6 +14,14 @@ enum class MessageType(val id: Byte) {
     Clipboard(30),
     /** Empty request; peer should reply with [Clipboard]. */
     ClipboardRequest(31),
+    /** Announce a single-file transfer (name + size + chunk count). */
+    FileOffer(40),
+    /** One chunk of file bytes for an in-flight transfer. */
+    FileChunk(41),
+    /** Accept / progress / complete / error for a file transfer. */
+    FileAck(42),
+    /** Master asks Client to pick a local file and send it. */
+    FilePickRequest(43),
     Disconnect(90);
 
     companion object {
