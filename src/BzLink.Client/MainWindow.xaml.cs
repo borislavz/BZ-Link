@@ -55,19 +55,23 @@ public partial class MainWindow : Window
         if (addrs.Count == 0)
         {
             _primaryAddress = null;
-            AddressesText.Text = $"Waiting for a non-loopback IPv4…\nUse this PC on port {_sessionPort}.";
+            AddressesList.ItemsSource = null;
+            AddressesList.Visibility = Visibility.Collapsed;
+            AddressesEmptyText.Visibility = Visibility.Visible;
+            AddressesEmptyText.Text = $"Waiting for a non-loopback IPv4…\nUse this PC on port {_sessionPort}.";
             CopyAddressButton.IsEnabled = false;
             return;
         }
 
-        AddressesText.Text = string.Join("\n", addrs);
+        AddressesEmptyText.Visibility = Visibility.Collapsed;
+        AddressesList.Visibility = Visibility.Visible;
+        AddressesList.ItemsSource = addrs;
         // Prefer a REMOTE (Tailscale 100.x) line when present; otherwise first address host.
-        var preferred = addrs.FirstOrDefault(a => a.Contains("(REMOTE)", StringComparison.OrdinalIgnoreCase))
+        var preferred = addrs.FirstOrDefault(a =>
+                            a.ScopeLabel.Contains("REMOTE", StringComparison.OrdinalIgnoreCase))
                         ?? addrs[0];
-        var host = preferred.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .FirstOrDefault() ?? "";
-        _primaryAddress = string.IsNullOrEmpty(host) ? null : $"{host}:{_sessionPort}";
-        CopyAddressButton.IsEnabled = _primaryAddress is not null;
+        _primaryAddress = $"{preferred.Ip}:{_sessionPort}";
+        CopyAddressButton.IsEnabled = true;
     }
 
     private void OnFpsUpdated(double fps) =>

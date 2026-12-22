@@ -4,13 +4,16 @@ using System.Net.Sockets;
 
 namespace BzLink.Client;
 
+/// <summary>One Client listen address shown in the connection UI.</summary>
+internal sealed record AddressRow(string Ip, string ScopeLabel, int Port);
+
 /// <summary>
 /// Lists local IPv4 addresses for the Client UI so a Master can connect via LAN or Tailscale
 /// without discovery (UDP broadcast does not cross Tailscale /32 links).
 /// </summary>
 internal static class LocalAddresses
 {
-    public static IReadOnlyList<string> FormatForDisplay(int sessionPort)
+    public static IReadOnlyList<AddressRow> FormatForDisplay(int sessionPort)
     {
         var entries = new List<(string Ip, bool Tailscale)>();
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -36,11 +39,10 @@ internal static class LocalAddresses
             .DistinctBy(e => e.Ip, StringComparer.Ordinal)
             .OrderByDescending(e => e.Tailscale)
             .ThenBy(e => e.Ip, StringComparer.Ordinal)
-            // Show IP alone so Masters can paste Host without ":port (REMOTE)" junk.
-            // Port is stated once in the Client window header / docs (default 19500).
-            .Select(e => e.Tailscale
-                ? $"{e.Ip}  (REMOTE) — use port {sessionPort}"
-                : $"{e.Ip}  (Same LAN) — port {sessionPort}")
+            .Select(e => new AddressRow(
+                e.Ip,
+                e.Tailscale ? "(REMOTE)" : "(Same LAN)",
+                sessionPort))
             .ToList();
     }
 
