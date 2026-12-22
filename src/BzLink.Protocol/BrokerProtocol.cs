@@ -5,7 +5,7 @@ namespace BzLink.Protocol;
 
 public static class BrokerDefaults
 {
-    /// <summary>Override with env BZLINK_BROKER or --broker. Placeholder until Fly deploy.</summary>
+    /// <summary>Legacy broker URLs kept for BzLink.Broker only. Client/Master apps no longer connect here.</summary>
     public const string DefaultBrokerWsUrl = "wss://bz-link.fly.dev/ws";
     public const string LocalBrokerWsUrl = "ws://127.0.0.1:5080/ws";
 }

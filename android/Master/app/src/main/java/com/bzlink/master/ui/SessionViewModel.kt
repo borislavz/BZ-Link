@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class SessionUiState(
-    val code: String = "",
     val host: String = "",
     val port: String = ProtocolConstants.SESSION_PORT.toString(),
     val status: String = "",
@@ -39,18 +38,12 @@ data class SessionUiState(
 class SessionViewModel(app: Application) : AndroidViewModel(app) {
     // Keep a single Application ctor so ViewModelProvider can reflectively
     // instantiate this AndroidViewModel (extra default params break launch).
-    private val brokerUrl: String = RemoteSession.DefaultBrokerUrl
     private var session: RemoteSession? = null
 
     private val _ui = MutableStateFlow(
-        SessionUiState(status = "Enter a 4-digit code, or Tailscale/LAN host + Connect direct."),
+        SessionUiState(status = "Enter Tailscale/LAN host + Connect direct."),
     )
     val ui: StateFlow<SessionUiState> = _ui.asStateFlow()
-
-    fun onCodeChanged(value: String) {
-        val filtered = value.filter { it.isDigit() }.take(4)
-        _ui.value = _ui.value.copy(code = filtered)
-    }
 
     fun onHostChanged(value: String) {
         _ui.value = _ui.value.copy(host = value.trim())
@@ -73,35 +66,6 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                         status = "Codec switch failed: ${ConnectionErrors.format(t)}",
                     )
                 }
-            }
-        }
-    }
-
-    fun connect() {
-        val code = _ui.value.code
-        if (_ui.value.connecting || _ui.value.connected) return
-        viewModelScope.launch {
-            _ui.value = _ui.value.copy(connecting = true, status = "Connecting to broker…")
-            val s = RemoteSession(preferredCodec = _ui.value.selectedCodec)
-            session = s
-            collectSession(s)
-            try {
-                s.connectWithCode(brokerUrl, code)
-                _ui.value = _ui.value.copy(
-                    connecting = false,
-                    connected = true,
-                    screenWidth = s.screenWidth,
-                    screenHeight = s.screenHeight,
-                    status = s.status.value,
-                )
-            } catch (t: Throwable) {
-                session = null
-                _ui.value = _ui.value.copy(
-                    connecting = false,
-                    connected = false,
-                    frame = null,
-                    status = "Pairing failed: ${ConnectionErrors.format(t)}",
-                )
             }
         }
     }

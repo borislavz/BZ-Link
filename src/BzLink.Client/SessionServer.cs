@@ -15,6 +15,7 @@ internal sealed class SessionServer : IAsyncDisposable
     private int _busy;
 
     public event Action<double>? FpsUpdated;
+    public event Action<string>? StatusChanged;
 
     public SessionServer(int port) => _port = port;
 
@@ -25,6 +26,7 @@ internal sealed class SessionServer : IAsyncDisposable
         _listener.Start();
         var (w, h) = _capture.GetVirtualScreenSize();
         Console.WriteLine($"Session listening on TCP {_port} ({Environment.MachineName}, {w}x{h}).");
+        StatusChanged?.Invoke($"Listening on port {_port} ({Environment.MachineName}, {w}x{h}).");
         _acceptLoop = AcceptLoopAsync(_cts.Token);
         await Task.CompletedTask;
     }
@@ -66,6 +68,7 @@ internal sealed class SessionServer : IAsyncDisposable
         var ct = sessionCts.Token;
         var remote = tcp.Client.RemoteEndPoint?.ToString() ?? "?";
         Console.WriteLine($"Master connected: {remote}");
+        StatusChanged?.Invoke($"Master connected: {remote}");
 
         try
         {
@@ -79,6 +82,7 @@ internal sealed class SessionServer : IAsyncDisposable
             if (ackFrame is null || ackFrame.Value.Type != MessageType.HelloAck)
             {
                 Console.WriteLine("No HelloAck from Master — closing.");
+                StatusChanged?.Invoke("Master disconnected (no HelloAck).");
                 return;
             }
 
@@ -86,8 +90,11 @@ internal sealed class SessionServer : IAsyncDisposable
             if (!ack.Accepted)
             {
                 Console.WriteLine($"Master declined: {ack.Reason}");
+                StatusChanged?.Invoke($"Master declined: {ack.Reason}");
                 return;
             }
+
+            StatusChanged?.Invoke($"Streaming to {remote} with {ack.Codec}…");
 
             var injector = new InputInjector(ox, oy, width, height);
             var codecSwitch = new CodecSwitch();
@@ -134,6 +141,7 @@ internal sealed class SessionServer : IAsyncDisposable
         {
             Interlocked.Exchange(ref _busy, 0);
             Console.WriteLine($"Master disconnected: {remote}");
+            StatusChanged?.Invoke($"Master disconnected: {remote}. Listening on port {_port}.");
         }
     }
 

@@ -54,9 +54,8 @@ public partial class App : Application
                 """
                 BZ Link Client
 
-                Launch with no args for session UI (4-digit pairing + LAN).
+                Launch with no args for session UI (LAN / Tailscale listen).
 
-                  --broker <ws-url>   Broker WebSocket URL
                   --port <n>          LAN session TCP port (default 19500)
                   --install-autostart / --uninstall-autostart
                   --install-firewall  (optional; auto on start)
@@ -69,19 +68,14 @@ public partial class App : Application
         }
 
         var port = ProtocolConstants.SessionPort;
-        var broker = Environment.GetEnvironmentVariable("BZLINK_BROKER")
-            ?? BrokerDefaults.DefaultBrokerWsUrl;
-
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i] is "--port" or "-p" && i + 1 < args.Length && int.TryParse(args[i + 1], out var p))
                 port = p;
-            if (args[i] is "--broker" && i + 1 < args.Length)
-                broker = args[i + 1];
         }
 
         // StartupUri disabled — create window ourselves with args.
-        var window = new MainWindow(broker, port);
+        var window = new MainWindow(port);
         window.Show();
         base.OnStartup(e);
     }

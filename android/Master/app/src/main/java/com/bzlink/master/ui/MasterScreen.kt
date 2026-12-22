@@ -22,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Keyboard
@@ -78,11 +77,9 @@ fun MasterApp(viewModel: SessionViewModel) {
         val state by viewModel.ui.collectAsState()
         MasterScreen(
             state = state,
-            onCodeChanged = viewModel::onCodeChanged,
             onHostChanged = viewModel::onHostChanged,
             onPortChanged = viewModel::onPortChanged,
             onCodecSelected = viewModel::onCodecSelected,
-            onConnect = viewModel::connect,
             onConnectDirect = viewModel::connectDirect,
             onDisconnect = viewModel::disconnect,
             onToggleKeyboard = viewModel::toggleKeyboard,
@@ -101,11 +98,9 @@ fun MasterApp(viewModel: SessionViewModel) {
 @Composable
 fun MasterScreen(
     state: SessionUiState,
-    onCodeChanged: (String) -> Unit,
     onHostChanged: (String) -> Unit,
     onPortChanged: (String) -> Unit,
     onCodecSelected: (ScreenCodec) -> Unit,
-    onConnect: () -> Unit,
     onConnectDirect: () -> Unit,
     onDisconnect: () -> Unit,
     onToggleKeyboard: () -> Unit,
@@ -158,58 +153,6 @@ fun MasterScreen(
                 )
             }
             Spacer(Modifier.weight(1f))
-
-            // Order: Code, Enter/connect, then codec selection.
-            if (!state.connected) {
-                BasicTextField(
-                    value = state.code,
-                    onValueChange = onCodeChanged,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = Fg,
-                        fontSize = 16.sp,
-                        fontFamily = FontFamily.Monospace,
-                        textAlign = TextAlign.Center,
-                    ),
-                    cursorBrush = SolidColor(Accent),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.NumberPassword,
-                        imeAction = ImeAction.Go,
-                    ),
-                    keyboardActions = KeyboardActions(onGo = { onConnect() }),
-                    modifier = Modifier
-                        .width(88.dp)
-                        .background(Panel, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.Center) {
-                            if (state.code.isEmpty()) {
-                                Text("Code", color = Muted, fontSize = 13.sp)
-                            }
-                            inner()
-                        }
-                    },
-                )
-                Button(
-                    onClick = onConnect,
-                    enabled = !state.connecting && state.code.length == 4,
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    if (state.connecting) {
-                        Text("…", color = Fg, fontSize = 16.sp)
-                    } else {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
-                            contentDescription = "Connect",
-                            tint = Fg,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
 
             Box {
                 TextButton(
@@ -333,7 +276,7 @@ fun MasterScreen(
         // Host/Port sit under the top bar so the soft keyboard does not cover them.
         if (!state.connected) {
             Text(
-                "LAN / Tailscale (no code)",
+                "LAN / Tailscale",
                 color = Fg,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -484,23 +427,11 @@ fun MasterScreen(
                     horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
-                        "Internet: enter the Client 4-digit code above, choose a codec, then tap Enter.",
+                        "Phone and Client PC must be on the same Tailscale account (or same LAN). Paste the Client Tailscale IP (100.x) or MagicDNS name — host:port paste is OK. Port defaults to 19500.",
                         color = Muted,
                         fontSize = 14.sp,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        "Phone and Client PC must be on the same Tailscale account (or same LAN). Paste the Client Tailscale IP (100.x) or MagicDNS name — host:port paste is OK. Port defaults to 19500.",
-                        color = Muted,
-                        fontSize = 12.sp,
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        "Broker: wss://bz-link.fly.dev/ws",
-                        color = Muted.copy(alpha = 0.7f),
-                        fontSize = 12.sp,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         "JPEG is recommended on Android (VP8/VP9/AV1 decode not shipped yet).",
                         color = Muted.copy(alpha = 0.7f),

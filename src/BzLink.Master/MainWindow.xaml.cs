@@ -12,8 +12,6 @@ namespace BzLink.Master;
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<ClientListItem> _clients = new();
-    private readonly string _brokerUrl =
-        Environment.GetEnvironmentVariable("BZLINK_BROKER") ?? BrokerDefaults.DefaultBrokerWsUrl;
     private RemoteSession? _session;
     private bool _connected;
     private bool _listCollapsed;
@@ -26,31 +24,6 @@ public partial class MainWindow : Window
         ClientList.ItemsSource = _clients;
         VersionText.Text = AppVersion.Display;
         Loaded += async (_, _) => await RefreshClientsAsync();
-    }
-
-    private async void PairButton_Click(object sender, RoutedEventArgs e)
-    {
-        var code = CodeBox.Text.Trim();
-        SetConnectedUi(connecting: true);
-        try
-        {
-            await DisposeSessionAsync();
-            _session = new RemoteSession();
-            WireSession(_session);
-
-            _session.PreferredCodec = SelectedCodec();
-            await _session.ConnectWithCodeAsync(_brokerUrl, code);
-            _connected = true;
-            SetConnectedUi(connecting: false);
-            RemoteImage.Focus();
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = $"Pairing failed: {ex.Message}";
-            await DisposeSessionAsync();
-            _connected = false;
-            SetConnectedUi(connecting: false);
-        }
     }
 
     private void ToggleListButton_Click(object sender, RoutedEventArgs e)
@@ -298,8 +271,6 @@ public partial class MainWindow : Window
     {
         var idle = !_connected && !connecting;
         ConnectButton.IsEnabled = idle;
-        PairButton.IsEnabled = idle;
-        CodeBox.IsEnabled = idle;
         HostBox.IsEnabled = idle;
         PortBox.IsEnabled = idle;
         CodecBox.IsEnabled = !connecting; // allow mid-session codec changes

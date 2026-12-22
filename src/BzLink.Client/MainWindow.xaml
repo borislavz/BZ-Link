@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="BZ Link Client"
-        Height="480" Width="540"
+        Height="420" Width="540"
         WindowStartupLocation="CenterScreen"
         Background="#1E1F22"
         Foreground="#E8E8E8"
@@ -18,35 +18,31 @@
 
         <TextBlock Text="BZ Link Client" FontSize="22" FontWeight="SemiBold"/>
         <TextBlock Grid.Row="1" Margin="0,8,0,0" Opacity="0.8" TextWrapping="Wrap"
-                   Text="Share this code with the Master user, or connect directly via LAN / Tailscale IP (no code)."/>
+                   Text="Share a Tailscale or LAN address below with the Master. Port 19500."/>
 
         <Border Grid.Row="2" Margin="0,20,0,12" Background="#2B2D31" CornerRadius="8" Padding="16"
                 VerticalAlignment="Center">
-            <StackPanel HorizontalAlignment="Center">
-                <TextBlock Text="CONNECTION CODE" FontSize="12" Opacity="0.75" HorizontalAlignment="Center"/>
-                <TextBlock Text="КОД ЗА ВРЪЗКА" FontSize="14" FontWeight="SemiBold" Opacity="0.9"
-                           HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                <TextBlock x:Name="CodeText" Text="----" FontSize="48" FontWeight="Bold"
-                           FontFamily="Consolas" HorizontalAlignment="Center" Margin="0,8,0,0"/>
-                <TextBlock x:Name="StatusText" Text="Starting…" TextWrapping="Wrap"
-                           HorizontalAlignment="Center" Margin="0,12,0,0" Opacity="0.9"/>
-                <TextBlock x:Name="AddressesText" FontSize="11" Opacity="0.75" TextWrapping="Wrap"
-                           TextAlignment="Center" HorizontalAlignment="Center" Margin="0,14,0,0"
+            <StackPanel HorizontalAlignment="Stretch">
+                <TextBlock Text="DIRECT / TAILSCALE" FontSize="12" Opacity="0.75" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="AddressesText" FontSize="14" Opacity="0.95" TextWrapping="Wrap"
+                           TextAlignment="Center" HorizontalAlignment="Center" Margin="0,12,0,0"
                            FontFamily="Consolas"/>
+                <TextBlock x:Name="StatusText" Text="Starting…" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" Margin="0,16,0,0" Opacity="0.9"/>
             </StackPanel>
         </Border>
 
         <DockPanel Grid.Row="3" Margin="0,0,0,12" LastChildFill="True">
             <TextBlock x:Name="VersionText" DockPanel.Dock="Right" FontSize="11" Opacity="0.55"
-                       VerticalAlignment="Center" Margin="12,0,0,0" Text="v1.0.3"/>
+                       VerticalAlignment="Center" Margin="12,0,0,0" Text="v1.0.10"/>
             <TextBlock x:Name="FpsText" DockPanel.Dock="Left" FontSize="11" Opacity="0.75"
                        VerticalAlignment="Center" Margin="0,0,12,0" MinWidth="64" Text=""/>
-            <TextBlock x:Name="BrokerText" FontSize="11" Opacity="0.55" TextWrapping="Wrap"
-                       VerticalAlignment="Center"/>
+            <TextBlock FontSize="11" Opacity="0.55" TextWrapping="Wrap"
+                       VerticalAlignment="Center" Text="TCP listen · discovery UDP 19501 (LAN only)"/>
         </DockPanel>
 
         <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="CopyButton" Content="Copy code" Width="100" Height="32" Margin="0,0,8,0" Click="CopyButton_Click"/>
+            <Button x:Name="CopyAddressButton" Content="Copy address" Width="110" Height="32" Margin="0,0,8,0" Click="CopyAddressButton_Click"/>
             <Button Content="Exit" Width="90" Height="32" Click="ExitButton_Click"/>
         </StackPanel>
     </Grid>

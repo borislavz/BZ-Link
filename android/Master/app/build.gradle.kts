@@ -12,9 +12,8 @@ android {
         applicationId = "com.bzlink.master"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.0.13"
-        buildConfigField("String", "DEFAULT_BROKER_WS", "\"wss://bz-link.fly.dev/ws\"")
+        versionCode = 21
+        versionName = "1.0.14"
     }
 
     // Release is signed with the Android debug keystore so the APK is
@@ -80,7 +79,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")

@@ -26,6 +26,5 @@ object ProtocolConstants {
     const val PROTOCOL_VERSION = 4
     const val SESSION_PORT = 19500
     const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
-    const val DEFAULT_BROKER_WS = "wss://bz-link.fly.dev/ws"
     const val MAX_CLIPBOARD_UTF8_BYTES = 1024 * 1024
 }
