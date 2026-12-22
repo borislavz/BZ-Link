@@ -22,8 +22,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.HighlightAlt
@@ -201,8 +199,6 @@ fun MasterScreen(
                 // Select = drag-rectangle → Client left-drag + Ctrl+C + pull clipboard.
                 // Copy = Ctrl+C (optional for existing selection) then Client → Android.
                 // Paste = Android → Client.
-                // Clear on-state: accent tint + filled chip behind the icon (no extra label —
-                // the top bar is already dense with Copy/Paste/Keyboard/Exit).
                 IconButton(
                     onClick = onToggleSelectMode,
                     modifier = if (state.selectMode) {
@@ -217,19 +213,17 @@ fun MasterScreen(
                         tint = if (state.selectMode) Accent else Fg,
                     )
                 }
-                IconButton(onClick = onClipFromRemote) {
-                    Icon(
-                        Icons.Default.ContentCopy,
-                        contentDescription = "Copy: pull Client clipboard to Android",
-                        tint = Fg,
-                    )
+                TextButton(
+                    onClick = onClipFromRemote,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text("Copy", color = Fg, fontSize = 12.sp)
                 }
-                IconButton(onClick = onClipToRemote) {
-                    Icon(
-                        Icons.Default.ContentPaste,
-                        contentDescription = "Paste: send Android clipboard to Client",
-                        tint = Fg,
-                    )
+                TextButton(
+                    onClick = onClipToRemote,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text("Paste", color = Fg, fontSize = 12.sp)
                 }
                 IconButton(onClick = onToggleKeyboard) {
                     Icon(Icons.Default.Keyboard, contentDescription = "Keyboard", tint = Fg)

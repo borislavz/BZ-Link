@@ -27,10 +27,10 @@
                 <ComboBoxItem Content="VP9" Tag="vp9"/>
                 <ComboBoxItem Content="AV1 (highest)" Tag="av1"/>
             </ComboBox>
-            <Button x:Name="ClipToRemoteButton" Content="Clip →" Width="64" Height="30" Margin="0,0,8,0"
-                    ToolTip="Send local clipboard text to Client" IsEnabled="False" Click="ClipToRemote_Click"/>
-            <Button x:Name="ClipFromRemoteButton" Content="← Clip" Width="64" Height="30" Margin="0,0,16,0"
-                    ToolTip="Fetch Client clipboard text" IsEnabled="False" Click="ClipFromRemote_Click"/>
+            <Button x:Name="ClipFromRemoteButton" Content="Copy" Width="64" Height="30" Margin="0,0,8,0"
+                    ToolTip="Copy: pull Client clipboard text to Master" IsEnabled="False" Click="ClipFromRemote_Click"/>
+            <Button x:Name="ClipToRemoteButton" Content="Paste" Width="64" Height="30" Margin="0,0,16,0"
+                    ToolTip="Paste: send Master clipboard text to Client" IsEnabled="False" Click="ClipToRemote_Click"/>
             <Button x:Name="RefreshButton" Content="Refresh LAN" Width="110" Height="30" Margin="0,0,8,0" Click="RefreshButton_Click"/>
             <TextBox x:Name="HostBox" Width="180" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
                      ToolTip="LAN IP, Tailscale IP (100.x), or MagicDNS name — starts with 100. (editable)"
