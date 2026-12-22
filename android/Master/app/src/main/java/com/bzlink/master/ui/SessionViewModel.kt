@@ -248,6 +248,88 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Proof/automation: connect then upload a local proof file (no SAF picker).
+     * Invoked from MainActivity intent extras `proof_host` (+ optional `proof_upload`).
+     * When [uploadPath] is blank or `"auto"`, writes a multi-MB file under app filesDir.
+     */
+    fun runProofConnectAndUpload(host: String, port: String, uploadPath: String) {
+        val endpoint = try {
+            DirectEndpoint.parse(host.trim(), port.trim())
+        } catch (t: Throwable) {
+            _ui.value = _ui.value.copy(
+                status = ConnectionErrors.format(t, fallback = "Invalid proof host / port."),
+            )
+            return
+        }
+        _ui.value = _ui.value.copy(host = endpoint.host, port = endpoint.port.toString())
+        viewModelScope.launch {
+            // Proof runs may re-deliver intent while still connected — reset first.
+            try {
+                session?.disconnect()
+            } catch (_: Throwable) {
+            }
+            session = null
+            _ui.value = _ui.value.copy(
+                connected = false,
+                connecting = true,
+                frame = null,
+                status = "Connecting to ${endpoint.host}:${endpoint.port}…",
+            )
+            val s = RemoteSession(preferredCodec = _ui.value.selectedCodec)
+            session = s
+            collectSession(s)
+            try {
+                s.connectDirect(endpoint.host, endpoint.port)
+                _ui.value = _ui.value.copy(
+                    connecting = false,
+                    connected = true,
+                    screenWidth = s.screenWidth,
+                    screenHeight = s.screenHeight,
+                    status = s.status.value,
+                )
+                val path = ensureProofUploadFile(uploadPath)
+                s.uploadFilePath(path)
+            } catch (t: Throwable) {
+                if (!_ui.value.connected) {
+                    session = null
+                    _ui.value = _ui.value.copy(
+                        connecting = false,
+                        connected = false,
+                        frame = null,
+                        status = "Connect failed: ${ConnectionErrors.format(t)}",
+                    )
+                } else {
+                    _ui.value = _ui.value.copy(
+                        status = "Upload failed: ${ConnectionErrors.format(t)}",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun ensureProofUploadFile(uploadPath: String): String {
+        val trimmed = uploadPath.trim()
+        if (trimmed.isNotEmpty() && trimmed != "auto") {
+            val existing = java.io.File(trimmed)
+            if (existing.isFile) return existing.absolutePath
+        }
+        val file = java.io.File(getApplication<Application>().filesDir, "android-upload-big.bin")
+        val want = 12L * 1024L * 1024L
+        if (!file.isFile || file.length() < want) {
+            file.outputStream().use { out ->
+                val buf = ByteArray(1024 * 1024)
+                var left = want
+                while (left > 0) {
+                    val n = minOf(buf.size.toLong(), left).toInt()
+                    out.write(buf, 0, n)
+                    left -= n
+                }
+            }
+        }
+        return file.absolutePath
+    }
+
     /** Download: Client picks a file; save under Master Downloads. */
     fun requestDownload() {
         if (!_ui.value.connected || session == null) {

@@ -200,8 +200,10 @@ internal sealed class RemoteSession : IAsyncDisposable
                 download.WriteChunk(chunk);
                 if (download.NextChunkIndex < download.TotalChunks)
                 {
-                    StatusChanged?.Invoke(
-                        $"Downloading {download.FileName}: {download.NextChunkIndex}/{download.TotalChunks}…");
+                    var pct = download.TotalChunks == 0
+                        ? 0
+                        : (int)(download.NextChunkIndex * 100u / download.TotalChunks);
+                    StatusChanged?.Invoke($"Downloading {download.FileName}… {pct}%");
                     return true;
                 }
 
@@ -322,7 +324,12 @@ internal sealed class RemoteSession : IAsyncDisposable
                 await SendAsync(MessageType.FileChunk, new FileChunkMessage(transferId, index, data).Encode())
                     .ConfigureAwait(false);
                 index++;
-                StatusChanged?.Invoke($"Uploading {info.Name}: {index}/{totalChunks}…");
+                var pct = totalChunks == 0 ? 0 : (int)(index * 100u / totalChunks);
+                StatusChanged?.Invoke($"Uploading {info.Name}… {pct}%");
+                // Optional slowdown so status text stays readable / capturable during local proof runs.
+                if (string.Equals(Environment.GetEnvironmentVariable("BZLINK_PROOF_SLOW_TRANSFER"), "1",
+                        StringComparison.Ordinal))
+                    await Task.Delay(40, ct).ConfigureAwait(false);
                 if (info.Length == 0 || index >= totalChunks)
                     break;
             }

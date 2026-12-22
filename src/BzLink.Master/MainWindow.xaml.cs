@@ -287,21 +287,27 @@ public partial class MainWindow : Window
     private async void Upload_Click(object sender, RoutedEventArgs e)
     {
         if (_session is null || !_connected) return;
-        var dlg = new Microsoft.Win32.OpenFileDialog
+
+        string? path = Environment.GetEnvironmentVariable("BZLINK_PROOF_UPLOAD_FILE");
+        if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path))
         {
-            Title = "BZ Link — upload file to Client Desktop",
-            CheckFileExists = true,
-            Multiselect = false,
-        };
-        if (dlg.ShowDialog(this) != true)
-            return;
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "BZ Link — upload file to Client Desktop",
+                CheckFileExists = true,
+                Multiselect = false,
+            };
+            if (dlg.ShowDialog(this) != true)
+                return;
+            path = dlg.FileName;
+        }
 
         UploadButton.IsEnabled = false;
         DownloadButton.IsEnabled = false;
         try
         {
-            StatusText.Text = $"Uploading {System.IO.Path.GetFileName(dlg.FileName)}…";
-            await _session.UploadFileAsync(dlg.FileName);
+            StatusText.Text = $"Uploading {System.IO.Path.GetFileName(path)}…";
+            await _session.UploadFileAsync(path);
         }
         catch (Exception ex)
         {

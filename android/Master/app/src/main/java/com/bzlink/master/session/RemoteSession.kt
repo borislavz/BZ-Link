@@ -276,11 +276,79 @@ class RemoteSession(
                                 FileChunkMessage(transferId, index, data).encode(),
                             )
                             index++
-                            _status.value = "Uploading $name: $index/$totalChunks…"
+                            val pct = if (totalChunks == 0u) 0 else ((index * 100u) / totalChunks).toInt()
+                            _status.value = "Uploading $name… $pct%"
                             if (index >= totalChunks) break
                         }
                     }
                 } ?: throw IllegalStateException("Could not open selected file.")
+            }
+            val complete = waitAck()
+            if (complete.status != FileAckStatus.Complete) {
+                throw IllegalStateException(complete.message.ifBlank { "Upload failed." })
+            }
+            _status.value = if (complete.message.isNotBlank()) {
+                "Uploaded to Client Desktop: ${complete.message}"
+            } else {
+                "Uploaded $name to Client Desktop."
+            }
+        }
+    }
+
+    /** Proof/automation: upload a filesystem path (bypasses SAF picker). */
+    suspend fun uploadFilePath(path: String) {
+        fileMutex.withLock {
+            val file = java.io.File(path)
+            if (!file.isFile) throw IllegalStateException("Proof upload file not found: $path")
+            val name = file.name
+            val size = file.length()
+            val transferId = Random.nextInt(1, Int.MAX_VALUE).toUInt()
+            val totalChunks = if (size == 0L) {
+                1u
+            } else {
+                ((size + FileTransferConstants.CHUNK_BYTES - 1) / FileTransferConstants.CHUNK_BYTES).toUInt()
+            }
+            val offer = FileOfferMessage(
+                transferId,
+                FileTransferDirection.MasterToClient,
+                size,
+                totalChunks,
+                name,
+            )
+            val accepted = sendAndWaitAck(MessageType.FileOffer, offer.encode())
+            if (accepted.status != FileAckStatus.Accepted) {
+                throw IllegalStateException(accepted.message.ifBlank { "Upload rejected." })
+            }
+            _status.value = "Uploading $name…"
+            withContext(Dispatchers.IO) {
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(FileTransferConstants.CHUNK_BYTES)
+                    var index = 0u
+                    if (size == 0L) {
+                        sendRaw(
+                            MessageType.FileChunk,
+                            FileChunkMessage(transferId, 0u, ByteArray(0)).encode(),
+                        )
+                    } else {
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            val data = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                            sendRaw(
+                                MessageType.FileChunk,
+                                FileChunkMessage(transferId, index, data).encode(),
+                            )
+                            index++
+                            val pct = if (totalChunks == 0u) 0 else ((index * 100u) / totalChunks).toInt()
+                            val status = "Uploading $name… $pct%"
+                            _status.value = status
+                            android.util.Log.i("BzLinkProof", "STATUS:$status")
+                            // Linger early so proof screenshots can catch a mid-transfer percent.
+                            kotlinx.coroutines.delay(if (pct in 1..40) 400 else 60)
+                            if (index >= totalChunks) break
+                        }
+                    }
+                }
             }
             val complete = waitAck()
             if (complete.status != FileAckStatus.Complete) {
@@ -358,8 +426,12 @@ class RemoteSession(
             val chunk = FileChunkMessage.decode(payload)
             download.write(chunk)
             if (download.nextChunkIndex < download.totalChunks) {
-                _status.value =
-                    "Downloading ${download.fileName}: ${download.nextChunkIndex}/${download.totalChunks}…"
+                val pct = if (download.totalChunks == 0u) {
+                    0
+                } else {
+                    ((download.nextChunkIndex * 100u) / download.totalChunks).toInt()
+                }
+                _status.value = "Downloading ${download.fileName}… $pct%"
                 return
             }
             val dest = download.finish()
