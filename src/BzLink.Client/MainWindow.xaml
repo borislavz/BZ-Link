@@ -24,9 +24,8 @@
         <Border Grid.Row="2" Margin="0,20,0,12" Background="#2B2D31" CornerRadius="8" Padding="16"
                 VerticalAlignment="Center">
             <StackPanel HorizontalAlignment="Stretch">
-                <TextBlock Text="DIRECT / TAILSCALE" FontSize="12" Opacity="0.75" HorizontalAlignment="Center"/>
                 <TextBlock x:Name="AddressesText" FontSize="14" Opacity="0.95" TextWrapping="Wrap"
-                           TextAlignment="Center" HorizontalAlignment="Center" Margin="0,12,0,0"
+                           TextAlignment="Center" HorizontalAlignment="Center"
                            FontFamily="Consolas"/>
                 <TextBlock x:Name="StatusText" Text="Starting…" TextWrapping="Wrap"
                            HorizontalAlignment="Center" Margin="0,16,0,0" Opacity="0.9"/>

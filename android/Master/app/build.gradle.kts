@@ -12,8 +12,8 @@ android {
         applicationId = "com.bzlink.master"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.0.19"
+        versionCode = 27
+        versionName = "1.0.20"
     }
 
     // Release is signed with the Android debug keystore so the APK is

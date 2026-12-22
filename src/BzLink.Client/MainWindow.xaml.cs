@@ -61,8 +61,8 @@ public partial class MainWindow : Window
         }
 
         AddressesText.Text = string.Join("\n", addrs);
-        // Prefer a Tailscale 100.x line when present; otherwise first address host.
-        var preferred = addrs.FirstOrDefault(a => a.Contains("Tailscale", StringComparison.OrdinalIgnoreCase))
+        // Prefer a REMOTE (Tailscale 100.x) line when present; otherwise first address host.
+        var preferred = addrs.FirstOrDefault(a => a.Contains("(REMOTE)", StringComparison.OrdinalIgnoreCase))
                         ?? addrs[0];
         var host = preferred.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .FirstOrDefault() ?? "";
