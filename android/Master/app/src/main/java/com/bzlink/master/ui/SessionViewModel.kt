@@ -22,7 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class SessionUiState(
-    val host: String = "",
+    /** Default Tailscale CGNAT prefix; user completes octets or clears for LAN. */
+    val host: String = "100.",
     val port: String = ProtocolConstants.SESSION_PORT.toString(),
     val status: String = "",
     val connected: Boolean = false,
@@ -41,7 +42,10 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
     private var session: RemoteSession? = null
 
     private val _ui = MutableStateFlow(
-        SessionUiState(status = "Enter Tailscale/LAN host + Connect direct."),
+        SessionUiState(
+            host = "100.",
+            status = "Enter Tailscale/LAN host + Connect direct.",
+        ),
     )
     val ui: StateFlow<SessionUiState> = _ui.asStateFlow()
 

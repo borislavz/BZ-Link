@@ -23,7 +23,24 @@ public partial class MainWindow : Window
         InitializeComponent();
         ClientList.ItemsSource = _clients;
         VersionText.Text = AppVersion.Display;
-        Loaded += async (_, _) => await RefreshClientsAsync();
+        // Fresh default is Tailscale prefix; caret after "100." so the user types the rest.
+        if (string.IsNullOrWhiteSpace(HostBox.Text) || HostBox.Text == "100.")
+            HostBox.Text = "100.";
+        Loaded += async (_, _) =>
+        {
+            if (HostBox.Text == "100.")
+            {
+                HostBox.Focus();
+                HostBox.CaretIndex = HostBox.Text.Length;
+            }
+            await RefreshClientsAsync();
+        };
+    }
+
+    private void HostBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        if (HostBox.Text == "100.")
+            HostBox.CaretIndex = HostBox.Text.Length;
     }
 
     private void ToggleListButton_Click(object sender, RoutedEventArgs e)

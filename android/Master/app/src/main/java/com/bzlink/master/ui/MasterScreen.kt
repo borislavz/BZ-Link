@@ -53,14 +53,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.onFocusChanged
 import com.bzlink.master.BuildConfig
 import com.bzlink.master.protocol.MouseButtonKind
 import com.bzlink.master.protocol.ScreenCodec
@@ -115,8 +118,18 @@ fun MasterScreen(
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val keyFocus = remember { FocusRequester() }
+    val hostFocus = remember { FocusRequester() }
     val activity = LocalContext.current as? Activity
     var codecMenuOpen by remember { mutableStateOf(false) }
+    // Keep selection local so focusing a fresh "100." places the caret after the prefix.
+    var hostField by remember {
+        mutableStateOf(TextFieldValue(state.host, TextRange(state.host.length)))
+    }
+    LaunchedEffect(state.host) {
+        if (state.host != hostField.text) {
+            hostField = TextFieldValue(state.host, TextRange(state.host.length))
+        }
+    }
 
     LaunchedEffect(state.showKeyboard, state.connected) {
         if (state.connected && state.showKeyboard) {
@@ -288,8 +301,11 @@ fun MasterScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BasicTextField(
-                    value = state.host,
-                    onValueChange = onHostChanged,
+                    value = hostField,
+                    onValueChange = { next ->
+                        hostField = next
+                        onHostChanged(next.text)
+                    },
                     singleLine = true,
                     enabled = !state.connecting,
                     textStyle = TextStyle(color = Fg, fontSize = 14.sp),
@@ -301,11 +317,19 @@ fun MasterScreen(
                     modifier = Modifier
                         .weight(1f)
                         .background(Panel, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .focusRequester(hostFocus)
+                        .onFocusChanged { focus ->
+                            if (focus.isFocused && hostField.text == "100.") {
+                                hostField = hostField.copy(
+                                    selection = TextRange(hostField.text.length),
+                                )
+                            }
+                        },
                     decorationBox = { inner ->
                         Box {
                             if (state.host.isEmpty()) {
-                                Text("100.x or host:19500", color = Muted, fontSize = 13.sp)
+                                Text("LAN IP or host:19500", color = Muted, fontSize = 13.sp)
                             }
                             inner()
                         }

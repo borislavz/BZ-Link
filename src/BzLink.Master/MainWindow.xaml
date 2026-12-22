@@ -32,8 +32,8 @@
                     ToolTip="Fetch Client clipboard text" IsEnabled="False" Click="ClipFromRemote_Click"/>
             <Button x:Name="RefreshButton" Content="Refresh LAN" Width="110" Height="30" Margin="0,0,8,0" Click="RefreshButton_Click"/>
             <TextBox x:Name="HostBox" Width="180" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
-                     ToolTip="LAN IP, Tailscale IP (100.x), or MagicDNS name"
-                     Text="127.0.0.1"/>
+                     ToolTip="LAN IP, Tailscale IP (100.x), or MagicDNS name — starts with 100. (editable)"
+                     Text="100." GotFocus="HostBox_GotFocus"/>
             <TextBox x:Name="PortBox" Width="70" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
                      ToolTip="Session port (default 19500)" Text="19500"/>
             <Button x:Name="ConnectButton" Content="Connect direct" Width="118" Height="30" Margin="0,0,8,0"
