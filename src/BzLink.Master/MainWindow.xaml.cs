@@ -88,8 +88,8 @@ public partial class MainWindow : Window
                 _clients.Add(new ClientListItem(c));
 
             StatusText.Text = _clients.Count == 0
-                ? "No clients found (UDP broadcast). Same LAN + Client firewall? Or type Tailscale/LAN IP in Host (port 19500) → Connect direct."
-                : $"Found {_clients.Count} client(s). Double-click or select and Connect direct.";
+                ? "No clients found (UDP broadcast). Same LAN + Client firewall? Or type Tailscale/LAN IP in Host (port 19500) → Connect."
+                : $"Found {_clients.Count} client(s). Double-click or select and Connect.";
 
         }
         catch (Exception ex)

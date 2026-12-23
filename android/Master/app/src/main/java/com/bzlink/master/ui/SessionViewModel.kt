@@ -45,7 +45,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(
         SessionUiState(
             host = "100.",
-            status = "Enter Tailscale/LAN host + Connect direct.",
+            status = "Enter Tailscale/LAN host + Connect.",
         ),
     )
     val ui: StateFlow<SessionUiState> = _ui.asStateFlow()

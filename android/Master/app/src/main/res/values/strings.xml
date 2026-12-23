@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">BZ Link Master</string>
     <string name="brand">BZ Link</string>
-    <string name="connect">Connect direct</string>
+    <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
     <string name="keyboard">Keyboard</string>
-    <string name="status_idle">Enter Tailscale/LAN host and Connect direct.</string>
+    <string name="status_idle">Enter Tailscale/LAN host and Connect.</string>
 </resources>

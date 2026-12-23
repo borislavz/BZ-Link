@@ -404,7 +404,7 @@ fun MasterScreen(
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Text(
-                    if (state.connecting) "Connecting…" else "Connect direct",
+                    if (state.connecting) "Connecting…" else "Connect",
                     color = Fg,
                 )
             }
