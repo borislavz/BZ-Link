@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="BZ Link Master"
         Icon="pack://application:,,,/Assets/app.png"
-        Height="720" Width="1280"
-        MinHeight="480" MinWidth="1120"
+        Height="720" Width="1360"
+        MinHeight="480" MinWidth="1200"
         Background="#1E1F22"
         Foreground="#E8E8E8"
         KeyDown="Window_KeyDown"
@@ -17,7 +17,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Order: brand → connection → quality → Copy/Paste → Upload/Download -->
+        <!-- Order: brand → connection → quality → zoom → Copy/Paste → Upload/Download -->
         <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,8">
             <TextBlock Text="BZ Link" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0"/>
             <TextBox x:Name="HostBox" Width="160" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
@@ -35,30 +35,30 @@
                     Width="100" Height="30" Margin="0,0,16,0"
                     ToolTip="Collapse or expand the client list"
                     Click="ToggleListButton_Click"/>
-            <ComboBox x:Name="QualityBox" Width="100" Height="30" Margin="0,0,16,0" SelectedIndex="1"
+            <ComboBox x:Name="QualityBox" Width="100" Height="30" Margin="0,0,8,0" SelectedIndex="1"
                       ToolTip="Stream quality. Codec and encode budgets are chosen automatically (VP8 preferred). Changeable during a session."
                       SelectionChanged="QualityBox_SelectionChanged">
                 <ComboBoxItem Content="Good" Tag="good"/>
                 <ComboBoxItem Content="Better" Tag="better"/>
                 <ComboBoxItem Content="Best" Tag="best"/>
             </ComboBox>
+            <Button x:Name="ZoomOutButton" Content="−" Width="32" Height="30" Margin="0,0,4,0"
+                    ToolTip="Zoom out (Ctrl+wheel)" Click="ZoomOut_Click"/>
+            <Button x:Name="ZoomLabelButton" Content="100%" Width="64" Height="30" Margin="0,0,4,0"
+                    ToolTip="Current zoom. Click to reset to 100%."
+                    Click="ZoomReset_Click"/>
+            <Button x:Name="ZoomInButton" Content="+" Width="32" Height="30" Margin="0,0,4,0"
+                    ToolTip="Zoom in (Ctrl+wheel)" Click="ZoomIn_Click"/>
+            <Button x:Name="ZoomFitButton" Content="Fit" Width="40" Height="30" Margin="0,0,16,0"
+                    ToolTip="Fit remote view to the window" Click="ZoomFit_Click"/>
             <Button x:Name="ClipFromRemoteButton" Content="Copy" Width="58" Height="30" Margin="0,0,8,0"
                     ToolTip="Copy: pull Client clipboard text to Master" IsEnabled="False" Click="ClipFromRemote_Click"/>
             <Button x:Name="ClipToRemoteButton" Content="Paste" Width="58" Height="30" Margin="0,0,16,0"
                     ToolTip="Paste: send Master clipboard text to Client" IsEnabled="False" Click="ClipToRemote_Click"/>
             <Button x:Name="UploadButton" Content="Upload" Width="70" Height="30" Margin="0,0,8,0"
                     ToolTip="Upload: send one local file to Client Desktop" IsEnabled="False" Click="Upload_Click"/>
-            <Button x:Name="DownloadButton" Content="Download" Width="80" Height="30" Margin="0,0,16,0"
+            <Button x:Name="DownloadButton" Content="Download" Width="80" Height="30" Margin="0,0,0,0"
                     ToolTip="Download: Client picks a file; save to Master Downloads" IsEnabled="False" Click="Download_Click"/>
-            <Button x:Name="ZoomOutButton" Content="−" Width="32" Height="30" Margin="0,0,4,0"
-                    ToolTip="Zoom out (Ctrl+wheel)" Click="ZoomOut_Click"/>
-            <Button x:Name="ZoomLabelButton" Content="100%" Width="56" Height="30" Margin="0,0,4,0"
-                    ToolTip="Current zoom. Click to reset to 100%."
-                    Click="ZoomReset_Click"/>
-            <Button x:Name="ZoomInButton" Content="+" Width="32" Height="30" Margin="0,0,4,0"
-                    ToolTip="Zoom in (Ctrl+wheel)" Click="ZoomIn_Click"/>
-            <Button x:Name="ZoomFitButton" Content="Fit" Width="40" Height="30" Margin="0,0,0,0"
-                    ToolTip="Fit remote view to the window" Click="ZoomFit_Click"/>
         </DockPanel>
 
         <TextBlock Grid.Row="1" Margin="0,0,0,8" FontSize="11" Opacity="0.65" TextWrapping="Wrap"
