@@ -11,18 +11,29 @@ namespace BzLink.Master;
 
 public partial class MainWindow : Window
 {
+    private static readonly double[] ZoomSteps =
+    {
+        0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0
+    };
+
     private readonly ObservableCollection<ClientListItem> _clients = new();
     private RemoteSession? _session;
     private bool _connected;
     private bool _listCollapsed;
     private BitmapSource? _pendingFrame;
     private int _frameUiPosted;
+    private bool _fitZoom = true;
+    private double _zoomFactor = 1.0;
+    private double _appliedScale = 1.0;
+    private int _lastSrcW;
+    private int _lastSrcH;
 
     public MainWindow()
     {
         InitializeComponent();
         ClientList.ItemsSource = _clients;
         VersionText.Text = AppVersion.Display;
+        UpdateZoomLabel();
         // Fresh default is Tailscale prefix; caret after "100." so the user types the rest.
         if (string.IsNullOrWhiteSpace(HostBox.Text) || HostBox.Text == "100.")
             HostBox.Text = "100.";
@@ -34,6 +45,7 @@ public partial class MainWindow : Window
                 HostBox.CaretIndex = HostBox.Text.Length;
             }
             await RefreshClientsAsync();
+            ApplyZoom();
         };
     }
 
@@ -232,7 +244,13 @@ public partial class MainWindow : Window
                 {
                     var img = Interlocked.Exchange(ref _pendingFrame, null);
                     if (img is not null)
+                    {
                         RemoteImage.Source = img;
+                        var sw = (int)img.PixelWidth;
+                        var sh = (int)img.PixelHeight;
+                        if (sw != _lastSrcW || sh != _lastSrcH || _fitZoom)
+                            ApplyZoom();
+                    }
 
                     Interlocked.Exchange(ref _frameUiPosted, 0);
                     _session?.NotifyFramePresented();
@@ -361,6 +379,115 @@ public partial class MainWindow : Window
         await s.DisposeAsync();
     }
 
+    private void ZoomIn_Click(object sender, RoutedEventArgs e) => StepZoom(+1);
+
+    private void ZoomOut_Click(object sender, RoutedEventArgs e) => StepZoom(-1);
+
+    private void ZoomReset_Click(object sender, RoutedEventArgs e)
+    {
+        _fitZoom = false;
+        _zoomFactor = 1.0;
+        ApplyZoom();
+    }
+
+    private void ZoomFit_Click(object sender, RoutedEventArgs e)
+    {
+        _fitZoom = true;
+        ApplyZoom();
+    }
+
+    private void RemoteScroll_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_fitZoom)
+            ApplyZoom();
+    }
+
+    private void RemoteScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
+            return;
+
+        e.Handled = true;
+        StepZoom(e.Delta > 0 ? +1 : -1);
+    }
+
+    private void StepZoom(int direction)
+    {
+        var current = _fitZoom ? _appliedScale : _zoomFactor;
+        double next;
+        if (direction > 0)
+        {
+            next = ZoomSteps.FirstOrDefault(z => z > current + 0.001);
+            if (next <= 0)
+                next = ZoomSteps[^1];
+        }
+        else
+        {
+            next = ZoomSteps.LastOrDefault(z => z < current - 0.001);
+            if (next <= 0)
+                next = ZoomSteps[0];
+        }
+
+        _fitZoom = false;
+        _zoomFactor = next;
+        ApplyZoom();
+    }
+
+    private void ApplyZoom()
+    {
+        if (RemoteImage.Source is null)
+        {
+            UpdateZoomLabel();
+            return;
+        }
+
+        var srcW = RemoteImage.Source.Width;
+        var srcH = RemoteImage.Source.Height;
+        if (srcW <= 0 || srcH <= 0)
+            return;
+
+        _lastSrcW = (int)srcW;
+        _lastSrcH = (int)srcH;
+
+        double scale;
+        if (_fitZoom)
+        {
+            var vw = RemoteScroll.ViewportWidth;
+            var vh = RemoteScroll.ViewportHeight;
+            if (vw <= 0 || vh <= 0)
+            {
+                vw = RemoteScroll.ActualWidth;
+                vh = RemoteScroll.ActualHeight;
+            }
+            if (vw <= 0 || vh <= 0)
+                return;
+            scale = Math.Min(vw / srcW, vh / srcH);
+            // Leave a tiny margin so scrollbars stay hidden while fitting.
+            scale = Math.Max(0.05, scale * 0.998);
+        }
+        else
+        {
+            scale = Math.Clamp(_zoomFactor, ZoomSteps[0], ZoomSteps[^1]);
+            _zoomFactor = scale;
+        }
+
+        _appliedScale = scale;
+        RemoteImage.Width = srcW * scale;
+        RemoteImage.Height = srcH * scale;
+        UpdateZoomLabel();
+    }
+
+    private void UpdateZoomLabel()
+    {
+        if (ZoomLabelButton is null)
+            return;
+        var pct = (int)Math.Round((_fitZoom ? _appliedScale : _zoomFactor) * 100);
+        ZoomLabelButton.Content = _fitZoom ? $"Fit {pct}%" : $"{pct}%";
+        ZoomLabelButton.ToolTip = _fitZoom
+            ? "Fit to window. Click to reset to 100%."
+            : "Current zoom. Click to reset to 100%.";
+    }
+
     private bool TryMapPointer(MouseEventArgs e, out int x, out int y)
     {
         x = 0;
@@ -379,14 +506,9 @@ public partial class MainWindow : Window
         if (viewW <= 0 || viewH <= 0)
             return false;
 
-        var scale = Math.Min(viewW / srcW, viewH / srcH);
-        var drawW = srcW * scale;
-        var drawH = srcH * scale;
-        var offsetX = (viewW - drawW) / 2;
-        var offsetY = (viewH - drawH) / 2;
-
-        var localX = (pos.X - offsetX) / scale;
-        var localY = (pos.Y - offsetY) / scale;
+        // Image is sized to the zoomed bitmap (Stretch=Fill), so no letterbox offset.
+        var localX = pos.X / viewW * srcW;
+        var localY = pos.Y / viewH * srcH;
         if (localX < 0 || localY < 0 || localX > srcW || localY > srcH)
             return false;
 
@@ -437,6 +559,9 @@ public partial class MainWindow : Window
 
     private async void RemoteImage_MouseWheel(object sender, MouseWheelEventArgs e)
     {
+        // Ctrl+wheel is handled by RemoteScroll_PreviewMouseWheel for view zoom.
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            return;
         if (!TryMapPointer(e, out var x, out var y) || _session is null) return;
         try { await _session.SendMouseWheelAsync(x, y, e.Delta); }
         catch { /* ignore */ }

@@ -4,7 +4,7 @@
         Title="BZ Link Master"
         Icon="pack://application:,,,/Assets/app.png"
         Height="720" Width="1280"
-        MinHeight="480" MinWidth="1000"
+        MinHeight="480" MinWidth="1120"
         Background="#1E1F22"
         Foreground="#E8E8E8"
         KeyDown="Window_KeyDown"
@@ -48,8 +48,17 @@
                     ToolTip="Paste: send Master clipboard text to Client" IsEnabled="False" Click="ClipToRemote_Click"/>
             <Button x:Name="UploadButton" Content="Upload" Width="70" Height="30" Margin="0,0,8,0"
                     ToolTip="Upload: send one local file to Client Desktop" IsEnabled="False" Click="Upload_Click"/>
-            <Button x:Name="DownloadButton" Content="Download" Width="80" Height="30" Margin="0,0,0,0"
+            <Button x:Name="DownloadButton" Content="Download" Width="80" Height="30" Margin="0,0,16,0"
                     ToolTip="Download: Client picks a file; save to Master Downloads" IsEnabled="False" Click="Download_Click"/>
+            <Button x:Name="ZoomOutButton" Content="−" Width="32" Height="30" Margin="0,0,4,0"
+                    ToolTip="Zoom out (Ctrl+wheel)" Click="ZoomOut_Click"/>
+            <Button x:Name="ZoomLabelButton" Content="100%" Width="56" Height="30" Margin="0,0,4,0"
+                    ToolTip="Current zoom. Click to reset to 100%."
+                    Click="ZoomReset_Click"/>
+            <Button x:Name="ZoomInButton" Content="+" Width="32" Height="30" Margin="0,0,4,0"
+                    ToolTip="Zoom in (Ctrl+wheel)" Click="ZoomIn_Click"/>
+            <Button x:Name="ZoomFitButton" Content="Fit" Width="40" Height="30" Margin="0,0,0,0"
+                    ToolTip="Fit remote view to the window" Click="ZoomFit_Click"/>
         </DockPanel>
 
         <TextBlock Grid.Row="1" Margin="0,0,0,8" FontSize="11" Opacity="0.65" TextWrapping="Wrap"
@@ -75,21 +84,30 @@
             </Border>
 
             <Border Grid.Column="2" Background="#111214" CornerRadius="4" ClipToBounds="True">
-                <Image x:Name="RemoteImage"
-                       Stretch="Uniform"
-                       Focusable="True"
-                       MouseMove="RemoteImage_MouseMove"
-                       MouseLeftButtonDown="RemoteImage_MouseLeftButtonDown"
-                       MouseLeftButtonUp="RemoteImage_MouseLeftButtonUp"
-                       MouseRightButtonDown="RemoteImage_MouseRightButtonDown"
-                       MouseRightButtonUp="RemoteImage_MouseRightButtonUp"
-                       MouseWheel="RemoteImage_MouseWheel"/>
+                <ScrollViewer x:Name="RemoteScroll"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Auto"
+                              Focusable="False"
+                              PreviewMouseWheel="RemoteScroll_PreviewMouseWheel"
+                              SizeChanged="RemoteScroll_SizeChanged">
+                    <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Image x:Name="RemoteImage"
+                               Stretch="Fill"
+                               Focusable="True"
+                               MouseMove="RemoteImage_MouseMove"
+                               MouseLeftButtonDown="RemoteImage_MouseLeftButtonDown"
+                               MouseLeftButtonUp="RemoteImage_MouseLeftButtonUp"
+                               MouseRightButtonDown="RemoteImage_MouseRightButtonDown"
+                               MouseRightButtonUp="RemoteImage_MouseRightButtonUp"
+                               MouseWheel="RemoteImage_MouseWheel"/>
+                    </Grid>
+                </ScrollViewer>
             </Border>
         </Grid>
 
         <DockPanel Grid.Row="3" Margin="0,10,0,0" LastChildFill="True">
             <TextBlock x:Name="VersionText" DockPanel.Dock="Right" FontSize="12" Opacity="0.7"
-                       VerticalAlignment="Center" Margin="12,0,0,0" Text="v1.0.18"/>
+                       VerticalAlignment="Center" Margin="12,0,0,0" Text="v1.0.19"/>
             <TextBlock x:Name="StatusText"
                        Text="Ready. Connect direct via LAN / Tailscale IP (port 19500)."
                        TextWrapping="Wrap" Opacity="0.85" VerticalAlignment="Center"/>
