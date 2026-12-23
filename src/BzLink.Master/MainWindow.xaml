@@ -17,7 +17,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Order: brand → connection → codec → Copy/Paste → Upload/Download -->
+        <!-- Order: brand → connection → quality → Copy/Paste → Upload/Download -->
         <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,8">
             <TextBlock Text="BZ Link" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0"/>
             <TextBox x:Name="HostBox" Width="160" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center"
@@ -35,13 +35,12 @@
                     Width="100" Height="30" Margin="0,0,16,0"
                     ToolTip="Collapse or expand the client list"
                     Click="ToggleListButton_Click"/>
-            <ComboBox x:Name="CodecBox" Width="132" Height="30" Margin="0,0,16,0" SelectedIndex="1"
-                      ToolTip="Screen codec, lowest→highest quality (VP8 default). Changeable during a session."
-                      SelectionChanged="CodecBox_SelectionChanged">
-                <ComboBoxItem Content="JPEG (lowest)" Tag="jpeg"/>
-                <ComboBoxItem Content="VP8" Tag="vp8"/>
-                <ComboBoxItem Content="VP9" Tag="vp9"/>
-                <ComboBoxItem Content="AV1 (highest)" Tag="av1"/>
+            <ComboBox x:Name="QualityBox" Width="100" Height="30" Margin="0,0,16,0" SelectedIndex="1"
+                      ToolTip="Stream quality. Codec and encode budgets are chosen automatically (VP8 preferred). Changeable during a session."
+                      SelectionChanged="QualityBox_SelectionChanged">
+                <ComboBoxItem Content="Good" Tag="good"/>
+                <ComboBoxItem Content="Better" Tag="better"/>
+                <ComboBoxItem Content="Best" Tag="best"/>
             </ComboBox>
             <Button x:Name="ClipFromRemoteButton" Content="Copy" Width="58" Height="30" Margin="0,0,8,0"
                     ToolTip="Copy: pull Client clipboard text to Master" IsEnabled="False" Click="ClipFromRemote_Click"/>
@@ -90,7 +89,7 @@
 
         <DockPanel Grid.Row="3" Margin="0,10,0,0" LastChildFill="True">
             <TextBlock x:Name="VersionText" DockPanel.Dock="Right" FontSize="12" Opacity="0.7"
-                       VerticalAlignment="Center" Margin="12,0,0,0" Text="v1.0.17"/>
+                       VerticalAlignment="Center" Margin="12,0,0,0" Text="v1.0.18"/>
             <TextBlock x:Name="StatusText"
                        Text="Ready. Connect direct via LAN / Tailscale IP (port 19500)."
                        TextWrapping="Wrap" Opacity="0.85" VerticalAlignment="Center"/>

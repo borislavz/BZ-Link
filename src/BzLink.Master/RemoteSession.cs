@@ -16,10 +16,13 @@ internal sealed class RemoteSession : IAsyncDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly SemaphoreSlim _fileLock = new(1, 1);
     private readonly VideoDecoder _decoder = new();
-    private ScreenCodec _preferredCodec = ScreenCodec.Vp8;
+    private StreamQuality _preferredQuality = StreamQuality.Better;
+    private ScreenCodec _activeCodec = ScreenCodec.Vp8;
     private int _framesInWindow;
+    private long _bytesInWindow;
     private long _fpsWindowStart;
     private double _currentFps;
+    private double _currentMbps;
     private bool _sessionActive;
     /// <summary>1 while a decoded frame is waiting for / being painted by the UI.</summary>
     private int _framePaintPending;
@@ -32,10 +35,16 @@ internal sealed class RemoteSession : IAsyncDisposable
     public int ScreenWidth { get; private set; }
     public int ScreenHeight { get; private set; }
     public double CurrentFps => _currentFps;
-    public ScreenCodec PreferredCodec
+    public double CurrentMbps => _currentMbps;
+    public ScreenCodec ActiveCodec => _activeCodec;
+    public StreamQuality PreferredQuality
     {
-        get => _preferredCodec;
-        set => _preferredCodec = NormalizeCodec(value);
+        get => _preferredQuality;
+        set
+        {
+            _preferredQuality = QualityProfile.Normalize(value);
+            _activeCodec = QualityProfile.For(_preferredQuality).Codec;
+        }
     }
     public bool IsConnected => _tcp?.Connected == true;
 
@@ -75,20 +84,25 @@ internal sealed class RemoteSession : IAsyncDisposable
         ScreenWidth = hello.ScreenWidth;
         ScreenHeight = hello.ScreenHeight;
 
-        var ack = new HelloAckMessage(true, PreferredCodec, "ok");
+        var profile = QualityProfile.For(_preferredQuality);
+        _activeCodec = profile.Codec;
+        var ack = new HelloAckMessage(true, profile.Codec, "ok", profile.Quality);
         await FramedMessage.WriteAsync(_stream, MessageType.HelloAck, ack.Encode(), ct).ConfigureAwait(false);
         _sessionActive = true;
         _framesInWindow = 0;
+        _bytesInWindow = 0;
         _fpsWindowStart = 0;
         _currentFps = 0;
+        _currentMbps = 0;
         PublishConnectionStatus();
     }
 
-    /// <summary>Machine, resolution, codec, and live FPS — kept across mid-session codec changes.</summary>
+    /// <summary>Machine, resolution, active codec, FPS, and network speed.</summary>
     public string BuildConnectionStatus()
     {
         var fpsPart = _currentFps > 0 ? $"{_currentFps:0.#} FPS" : "… FPS";
-        return $"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight}), codec {PreferredCodec}, {fpsPart}";
+        var speedPart = _currentMbps > 0 ? $"{_currentMbps:0.#} Mbps" : "… Mbps";
+        return $"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight}), codec {_activeCodec}, {fpsPart}, {speedPart}";
     }
 
     private void PublishConnectionStatus()
@@ -128,12 +142,15 @@ internal sealed class RemoteSession : IAsyncDisposable
     {
         if (msg.Type == MessageType.Frame)
         {
+            NoteIncomingBytes(msg.Payload.Length);
+
             // Drop frames while the UI is still painting — prevents decode backlog and
             // TCP receive stall under high-motion desktops (Task Scheduler).
             if (Interlocked.CompareExchange(ref _framePaintPending, 1, 0) != 0)
                 return true;
 
             var frame = FrameMessage.Decode(msg.Payload);
+            _activeCodec = frame.Codec;
             var bitmap = _decoder.Decode(frame);
             if (bitmap is not null)
             {
@@ -232,6 +249,26 @@ internal sealed class RemoteSession : IAsyncDisposable
         return msg.Type != MessageType.Disconnect;
     }
 
+    private void NoteIncomingBytes(int byteCount)
+    {
+        if (byteCount <= 0)
+            return;
+        var now = Stopwatch.GetTimestamp();
+        if (_fpsWindowStart == 0)
+            _fpsWindowStart = now;
+        _bytesInWindow += byteCount;
+        var elapsed = Stopwatch.GetElapsedTime(_fpsWindowStart);
+        if (elapsed.TotalSeconds < 1.0)
+            return;
+
+        _currentMbps = _bytesInWindow * 8.0 / elapsed.TotalSeconds / 1_000_000.0;
+        _currentFps = _framesInWindow / elapsed.TotalSeconds;
+        _framesInWindow = 0;
+        _bytesInWindow = 0;
+        _fpsWindowStart = now;
+        PublishConnectionStatus();
+    }
+
     private void NoteFrameForFps()
     {
         var now = Stopwatch.GetTimestamp();
@@ -243,7 +280,9 @@ internal sealed class RemoteSession : IAsyncDisposable
             return;
 
         _currentFps = _framesInWindow / elapsed.TotalSeconds;
+        _currentMbps = _bytesInWindow * 8.0 / elapsed.TotalSeconds / 1_000_000.0;
         _framesInWindow = 0;
+        _bytesInWindow = 0;
         _fpsWindowStart = now;
         PublishConnectionStatus();
     }
@@ -260,12 +299,13 @@ internal sealed class RemoteSession : IAsyncDisposable
     public Task SendKeyAsync(ushort virtualKey, bool isDown) =>
         SendAsync(MessageType.KeyEvent, new KeyEventMessage(virtualKey, isDown).Encode());
 
-    public async Task SendSetCodecAsync(ScreenCodec codec)
+    public async Task SendSetQualityAsync(StreamQuality quality)
     {
-        codec = NormalizeCodec(codec);
-        _preferredCodec = codec;
-        await SendAsync(MessageType.SetCodec, new SetCodecMessage(codec).Encode()).ConfigureAwait(false);
-        // Keep the full connection status (machine / resolution / FPS); only refresh codec in-place.
+        PreferredQuality = quality;
+        var profile = QualityProfile.For(_preferredQuality);
+        _activeCodec = profile.Codec;
+        await SendAsync(MessageType.SetCodec, new SetCodecMessage(profile.Codec, profile.Quality).Encode())
+            .ConfigureAwait(false);
         PublishConnectionStatus();
     }
 
@@ -414,11 +454,6 @@ internal sealed class RemoteSession : IAsyncDisposable
             throw new InvalidOperationException("Unexpected file ack transfer id.");
         return ack;
     }
-
-    private static ScreenCodec NormalizeCodec(ScreenCodec value) =>
-        value is ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1
-            ? value
-            : ScreenCodec.Vp8;
 
     private async Task SendAsync(MessageType type, byte[] payload)
     {

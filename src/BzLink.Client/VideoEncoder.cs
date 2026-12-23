@@ -53,11 +53,12 @@ internal sealed class VideoEncoder : IDisposable
         _ => requestedFps,
     };
 
-    public static VideoEncoder Create(ScreenCodec requested, int width, int height, int fps)
+    public static VideoEncoder Create(QualityProfile profile, int width, int height)
     {
         width = Math.Max(2, width & ~1);
         height = Math.Max(2, height & ~1);
-        fps = Math.Max(1, FpsFor(requested, fps));
+        var fps = Math.Max(1, FpsFor(profile.Codec, profile.Fps));
+        var requested = profile.Codec;
 
         if (requested == ScreenCodec.Jpeg)
             return new VideoEncoder(ScreenCodec.Jpeg, null, width, height);
@@ -66,9 +67,9 @@ internal sealed class VideoEncoder : IDisposable
         {
             return requested switch
             {
-                ScreenCodec.Av1 => CreateFfmpeg(ScreenCodec.Av1, "libaom-av1", width, height, fps),
-                ScreenCodec.Vp9 => CreateFfmpeg(ScreenCodec.Vp9, "libvpx-vp9", width, height, fps),
-                _ => CreateFfmpeg(ScreenCodec.Vp8, "libvpx", width, height, fps),
+                ScreenCodec.Av1 => CreateFfmpeg(ScreenCodec.Av1, "libaom-av1", width, height, fps, profile),
+                ScreenCodec.Vp9 => CreateFfmpeg(ScreenCodec.Vp9, "libvpx-vp9", width, height, fps, profile),
+                _ => CreateFfmpeg(ScreenCodec.Vp8, "libvpx", width, height, fps, profile),
             };
         }
         catch (Exception ex)
@@ -76,7 +77,11 @@ internal sealed class VideoEncoder : IDisposable
             Console.WriteLine($"Encoder {requested} failed ({ex.Message}); falling back.");
             if (requested is ScreenCodec.Av1 or ScreenCodec.Vp9)
             {
-                try { return CreateFfmpeg(ScreenCodec.Vp8, "libvpx", width, height, Math.Max(1, fps)); }
+                try
+                {
+                    var vp8Profile = profile with { Codec = ScreenCodec.Vp8 };
+                    return CreateFfmpeg(ScreenCodec.Vp8, "libvpx", width, height, Math.Max(1, fps), vp8Profile);
+                }
                 catch { /* fall through */ }
             }
 
@@ -84,11 +89,27 @@ internal sealed class VideoEncoder : IDisposable
         }
     }
 
-    private static VideoEncoder CreateFfmpeg(ScreenCodec screenCodec, string encoderName, int width, int height, int fps)
+    private static VideoEncoder CreateFfmpeg(
+        ScreenCodec screenCodec,
+        string encoderName,
+        int width,
+        int height,
+        int fps,
+        QualityProfile profile)
     {
         var ffCodec = Sdcb.FFmpeg.Codecs.Codec.FindEncoderByName(encoderName);
         if (ffCodec is null)
             throw new InvalidOperationException($"Encoder {encoderName} not found.");
+
+        // Prefer quality-preset bitrate; keep a small codec-specific floor for VP9/AV1 when used.
+        var bitRate = profile.BitRate > 0
+            ? profile.BitRate
+            : screenCodec switch
+            {
+                ScreenCodec.Av1 => 1_800_000L,
+                ScreenCodec.Vp9 => 1_400_000L,
+                _ => 1_000_000L,
+            };
 
         var enc = new CodecContext(ffCodec)
         {
@@ -97,13 +118,7 @@ internal sealed class VideoEncoder : IDisposable
             TimeBase = new AVRational(1, fps),
             Framerate = new AVRational(fps, 1),
             PixelFormat = AVPixelFormat.Yuv420p,
-            // Quality ladder: AV1 ≥ VP9 ≥ VP8 (higher bitrate for modern codecs; still realtime).
-            BitRate = screenCodec switch
-            {
-                ScreenCodec.Av1 => 1_800_000,
-                ScreenCodec.Vp9 => 1_400_000,
-                _ => 1_000_000,
-            },
+            BitRate = bitRate,
             GopSize = Math.Max(4, fps), // ~1s keyframes; lower latency than 2s
             MaxBFrames = 0,
             ThreadCount = Math.Clamp(Environment.ProcessorCount, 2, 4),
@@ -112,18 +127,12 @@ internal sealed class VideoEncoder : IDisposable
         // Low-delay: no frame reordering / minimal buffering.
         enc.Flags |= AV_CODEC_FLAG.LowDelay;
 
-        var opts = BuildRealtimeOptions(screenCodec);
-        // cpu-used ladder: AV1=6, VP9=7, VP8=8 (lower = more encode effort / better quality).
-        var cpuUsed = screenCodec switch
-        {
-            ScreenCodec.Av1 => "6",
-            ScreenCodec.Vp9 => "7",
-            _ => "8",
-        };
+        var cpuUsed = Math.Clamp(profile.CpuUsed, 0, 16);
+        var opts = BuildRealtimeOptions(screenCodec, cpuUsed);
         enc.Open(ffCodec, opts);
         var line =
             $"Encoder ready: {screenCodec} {width}x{height} @{fps}fps bitrate={enc.BitRate} cpu-used={cpuUsed} " +
-            $"(quality ladder AV1≥VP9≥VP8)";
+            $"quality={profile.Quality}";
         Console.WriteLine(line);
         try
         {
@@ -136,34 +145,37 @@ internal sealed class VideoEncoder : IDisposable
         return new VideoEncoder(screenCodec, enc, width, height);
     }
 
-    private static MediaDictionary BuildRealtimeOptions(ScreenCodec codec) => codec switch
+    private static MediaDictionary BuildRealtimeOptions(ScreenCodec codec, int cpuUsed)
     {
-        // Without usage=realtime, libaom stays in "good" mode and is unusable for live share.
-        // Lower cpu-used = more encode effort / better quality (AV1 ≤ VP9 ≤ VP8 aggressiveness).
-        ScreenCodec.Av1 => new MediaDictionary
+        var cpu = cpuUsed.ToString();
+        return codec switch
         {
-            ["usage"] = "realtime",
-            ["cpu-used"] = "6",
-            ["row-mt"] = "1",
-            ["tiles"] = "2x1",
-            ["lag-in-frames"] = "0",
-        },
-        ScreenCodec.Vp9 => new MediaDictionary
-        {
-            ["deadline"] = "realtime",
-            ["cpu-used"] = "7",
-            ["row-mt"] = "1",
-            ["tile-columns"] = "2",
-            ["frame-parallel"] = "1",
-            ["lag-in-frames"] = "0",
-        },
-        _ => new MediaDictionary
-        {
-            ["deadline"] = "realtime",
-            ["cpu-used"] = "8",
-            ["lag-in-frames"] = "0",
-        },
-    };
+            // Without usage=realtime, libaom stays in "good" mode and is unusable for live share.
+            ScreenCodec.Av1 => new MediaDictionary
+            {
+                ["usage"] = "realtime",
+                ["cpu-used"] = cpu,
+                ["row-mt"] = "1",
+                ["tiles"] = "2x1",
+                ["lag-in-frames"] = "0",
+            },
+            ScreenCodec.Vp9 => new MediaDictionary
+            {
+                ["deadline"] = "realtime",
+                ["cpu-used"] = cpu,
+                ["row-mt"] = "1",
+                ["tile-columns"] = "2",
+                ["frame-parallel"] = "1",
+                ["lag-in-frames"] = "0",
+            },
+            _ => new MediaDictionary
+            {
+                ["deadline"] = "realtime",
+                ["cpu-used"] = cpu,
+                ["lag-in-frames"] = "0",
+            },
+        };
+    }
 
     public EncodedFrame EncodeBgr(byte[] bgr, int width, int height, bool forceKeyframe)
     {

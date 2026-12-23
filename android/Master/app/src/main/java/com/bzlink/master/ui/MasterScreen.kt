@@ -68,7 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.focus.onFocusChanged
 import com.bzlink.master.BuildConfig
 import com.bzlink.master.protocol.MouseButtonKind
-import com.bzlink.master.protocol.ScreenCodec
+import com.bzlink.master.protocol.StreamQuality
 
 private val Bg = Color(0xFF1E1F22)
 private val Panel = Color(0xFF111214)
@@ -89,7 +89,7 @@ fun MasterApp(viewModel: SessionViewModel) {
             state = state,
             onHostChanged = viewModel::onHostChanged,
             onPortChanged = viewModel::onPortChanged,
-            onCodecSelected = viewModel::onCodecSelected,
+            onQualitySelected = viewModel::onQualitySelected,
             onConnectDirect = viewModel::connectDirect,
             onDisconnect = viewModel::disconnect,
             onToggleKeyboard = viewModel::toggleKeyboard,
@@ -112,7 +112,7 @@ fun MasterScreen(
     state: SessionUiState,
     onHostChanged: (String) -> Unit,
     onPortChanged: (String) -> Unit,
-    onCodecSelected: (ScreenCodec) -> Unit,
+    onQualitySelected: (StreamQuality) -> Unit,
     onConnectDirect: () -> Unit,
     onDisconnect: () -> Unit,
     onToggleKeyboard: () -> Unit,
@@ -131,7 +131,7 @@ fun MasterScreen(
     val keyFocus = remember { FocusRequester() }
     val hostFocus = remember { FocusRequester() }
     val activity = LocalContext.current as? Activity
-    var codecMenuOpen by remember { mutableStateOf(false) }
+    var qualityMenuOpen by remember { mutableStateOf(false) }
     // Keep selection local so focusing a fresh "100." places the caret after the prefix.
     var hostField by remember {
         mutableStateOf(TextFieldValue(state.host, TextRange(state.host.length)))
@@ -158,7 +158,7 @@ fun MasterScreen(
             .statusBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        // Order: brand → Disconnect → codec → Copy/Paste → Upload/Download → Select/Keyboard.
+        // Order: brand → Disconnect → quality → Copy/Paste → Upload/Download → Select/Keyboard.
         // Host/port/Connect are the leftmost connection controls in the form below when idle.
         // Scroll the action cluster; keep Exit pinned so Download is reachable.
         Row(
@@ -198,27 +198,26 @@ fun MasterScreen(
 
                 Box {
                     TextButton(
-                        onClick = { codecMenuOpen = true },
+                        onClick = { qualityMenuOpen = true },
                         enabled = !state.connecting,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
-                        Text(state.selectedCodec.name.uppercase(), color = Fg, fontSize = 12.sp)
+                        Text(state.selectedQuality.displayName, color = Fg, fontSize = 12.sp)
                     }
                     DropdownMenu(
-                        expanded = codecMenuOpen,
-                        onDismissRequest = { codecMenuOpen = false },
+                        expanded = qualityMenuOpen,
+                        onDismissRequest = { qualityMenuOpen = false },
                     ) {
                         listOf(
-                            ScreenCodec.Jpeg to "JPEG (lowest)",
-                            ScreenCodec.Vp8 to "VP8",
-                            ScreenCodec.Vp9 to "VP9",
-                            ScreenCodec.Av1 to "AV1 (highest)",
-                        ).forEach { (codec, label) ->
+                            StreamQuality.Good,
+                            StreamQuality.Better,
+                            StreamQuality.Best,
+                        ).forEach { quality ->
                             DropdownMenuItem(
-                                text = { Text(label) },
+                                text = { Text(quality.displayName) },
                                 onClick = {
-                                    codecMenuOpen = false
-                                    onCodecSelected(codec)
+                                    qualityMenuOpen = false
+                                    onQualitySelected(quality)
                                 },
                             )
                         }
@@ -488,7 +487,7 @@ fun MasterScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        "JPEG is recommended on Android (VP8/VP9/AV1 decode not shipped yet).",
+                        "Quality Good/Better/Best picks encode budgets; Android uses JPEG automatically (VP8 decode not shipped yet).",
                         color = Muted.copy(alpha = 0.7f),
                         fontSize = 11.sp,
                     )

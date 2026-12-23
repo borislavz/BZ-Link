@@ -68,13 +68,17 @@ cd android\Master
 - Firewall inbound TCP 19500 + UDP 19501 is **auto-ensured** on Client start (UAC once if needed).
 - `--install-autostart` / `--uninstall-autostart` for HKCU Run (optional).
 
-## Screen codecs
+## Screen quality
 
-Master picker (lowest→highest quality): **JPEG**, **VP8** (default), **VP9**, **AV1**. Codec can be changed **during an active session** (Master sends `SetCodec`; Client recreates the encoder; Master decoder follows frame headers).
+Master picker: **Good**, **Better** (default), **Best**. Codec and encode budgets are chosen automatically from the preset (Windows prefers **VP8**; Android Master forces **JPEG** until VP8 decode ships). Quality can change **during an active session** (Master sends `SetCodec` with quality; Client recreates the encoder). Status shows the **active codec** plus **network speed (Mbps)**.
 
-Client encodes with FFmpeg (`libvpx` / `libvpx-vp9` / `libaom-av1` via Sdcb.FFmpeg) using **realtime** presets (AV1 `usage=realtime`, VP8/VP9 `deadline=realtime`, row-mt/tiles, low-delay). Quality ladder targets **AV1 ≥ VP9 ≥ VP8**: bitrates ~1.8 / 1.4 / 1.0 Mbps, milder resolution/FPS caps (AV1 ~1280px / 7 FPS, VP9 ~1600px / 8 FPS), and less aggressive `cpu-used` on AV1/VP9 (6 / 7 vs VP8’s 8). If AV1/VP9 still overruns the frame budget, Client **auto-falls back to VP8**. Encoder init failure also falls back to VP8, then JPEG.
+| Preset | Codec (Win) | Max width | Bitrate | cpu-used | FPS | JPEG q |
+|--------|-------------|-----------|---------|----------|-----|--------|
+| Good   | VP8         | 1280      | 1.5 Mbps | 8       | 8   | 55     |
+| Better | VP8         | 1600      | 3 Mbps   | 6       | 12  | 70     |
+| Best   | VP8         | 1920      | 6 Mbps   | 5       | 15  | 85     |
 
-Typical LAN settings (VP8): ~1600px wide, ~8 FPS.
+Client encodes with FFmpeg (`libvpx` via Sdcb.FFmpeg) using **realtime** presets (`deadline=realtime`, low-delay). Encoder init failure falls back to JPEG.
 
 Capture/encode: Client uses **StretchBlt** straight to the encode size (not full-res BitBlt + GDI+ rescale), reuses capture buffers, **skips unchanged frames**, and **adapts FPS** when capture/encode overruns the budget (helps when Task Manager / high-motion UI keeps the desktop dirty).
 

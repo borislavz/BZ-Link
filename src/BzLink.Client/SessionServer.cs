@@ -94,7 +94,9 @@ internal sealed class SessionServer : IAsyncDisposable
                 return;
             }
 
-            StatusChanged?.Invoke($"Streaming to {remote} with {ack.Codec}…");
+            var profile = QualityProfile.For(ack.Quality, ack.Codec);
+            StatusChanged?.Invoke(
+                $"Streaming to {remote} with {profile.Codec} ({profile.DisplayName})…");
 
             var injector = new InputInjector(ox, oy, width, height);
             var codecSwitch = new CodecSwitch();
@@ -115,12 +117,10 @@ internal sealed class SessionServer : IAsyncDisposable
             var inputTask = ReadInputLoopAsync(stream, injector, codecSwitch, WriteAsync, sessionCts);
             var streamTask = FrameStreamer.StreamAsync(
                 _capture,
-                ack.Codec,
+                profile,
                 codecSwitch,
                 width,
                 height,
-                maxWidth: 1600,
-                fps: 8,
                 (frame, token) => WriteAsync(MessageType.Frame, frame.Encode(), token),
                 ct,
                 fps => FpsUpdated?.Invoke(fps));
@@ -195,8 +195,8 @@ internal sealed class SessionServer : IAsyncDisposable
                     case MessageType.SetCodec:
                     {
                         var m = SetCodecMessage.Decode(msg.Value.Payload);
-                        codecSwitch.Request(m.Codec);
-                        Console.WriteLine($"Master requested codec {m.Codec}.");
+                        codecSwitch.Request(m.Codec, m.Quality);
+                        Console.WriteLine($"Master requested codec {m.Codec}, quality {m.Quality}.");
                         break;
                     }
                     case MessageType.Clipboard:

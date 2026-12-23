@@ -24,8 +24,10 @@ import com.bzlink.master.protocol.MouseButtonMessage
 import com.bzlink.master.protocol.MouseMoveMessage
 import com.bzlink.master.protocol.MouseWheelMessage
 import com.bzlink.master.protocol.ProtocolConstants
+import com.bzlink.master.protocol.QualityProfile
 import com.bzlink.master.protocol.ScreenCodec
 import com.bzlink.master.protocol.SetCodecMessage
+import com.bzlink.master.protocol.StreamQuality
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,14 +57,22 @@ import kotlin.random.Random
 /**
  * Remote session matching Windows BzLink.Master.RemoteSession:
  * direct TCP only (LAN / Tailscale).
+ *
+ * Android decode is JPEG-only today, so quality presets still map encode budgets
+ * but force [ScreenCodec.Jpeg] toward the Client.
  */
 class RemoteSession(
     private val decoder: FrameDecoder = FrameDecoderRouter(),
-    preferredCodec: ScreenCodec = ScreenCodec.Jpeg,
+    preferredQuality: StreamQuality = StreamQuality.Better,
 ) {
     @Volatile
-    var preferredCodec: ScreenCodec = preferredCodec
+    var preferredQuality: StreamQuality = StreamQuality.normalize(preferredQuality)
         private set
+
+    @Volatile
+    var activeCodec: ScreenCodec = ScreenCodec.Jpeg
+        private set
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sendMutex = Mutex()
 
@@ -89,12 +99,62 @@ class RemoteSession(
     private var downloadDoneWaiter: CompletableDeferred<String>? = null
     private var incomingDownload: IncomingDownload? = null
 
+    private var framesInWindow = 0
+    private var bytesInWindow = 0L
+    private var statsWindowStartMs = 0L
+    private var currentFps = 0.0
+    private var currentMbps = 0.0
+
     var machineName: String = ""
         private set
     var screenWidth: Int = 0
         private set
     var screenHeight: Int = 0
         private set
+
+    private fun androidProfile(): QualityProfile =
+        QualityProfile.forQuality(preferredQuality, ScreenCodec.Jpeg)
+
+    private fun buildConnectionStatus(): String {
+        val fpsPart = if (currentFps > 0) String.format("%.1f FPS", currentFps) else "… FPS"
+        val speedPart = if (currentMbps > 0) String.format("%.1f Mbps", currentMbps) else "… Mbps"
+        return "Connected to $machineName (${screenWidth}x$screenHeight), codec $activeCodec, $fpsPart, $speedPart"
+    }
+
+    private fun publishConnectionStatus() {
+        if (sessionActive.get() && machineName.isNotEmpty()) {
+            _status.value = buildConnectionStatus()
+        }
+    }
+
+    private fun noteIncomingBytes(byteCount: Int) {
+        if (byteCount <= 0) return
+        val now = System.nanoTime() / 1_000_000L
+        if (statsWindowStartMs == 0L) statsWindowStartMs = now
+        bytesInWindow += byteCount
+        val elapsedSec = (now - statsWindowStartMs) / 1000.0
+        if (elapsedSec < 1.0) return
+        currentMbps = bytesInWindow * 8.0 / elapsedSec / 1_000_000.0
+        currentFps = framesInWindow / elapsedSec
+        framesInWindow = 0
+        bytesInWindow = 0
+        statsWindowStartMs = now
+        publishConnectionStatus()
+    }
+
+    private fun notePaintedFrame() {
+        val now = System.nanoTime() / 1_000_000L
+        if (statsWindowStartMs == 0L) statsWindowStartMs = now
+        framesInWindow++
+        val elapsedSec = (now - statsWindowStartMs) / 1000.0
+        if (elapsedSec < 1.0) return
+        currentFps = framesInWindow / elapsedSec
+        currentMbps = bytesInWindow * 8.0 / elapsedSec / 1_000_000.0
+        framesInWindow = 0
+        bytesInWindow = 0
+        statsWindowStartMs = now
+        publishConnectionStatus()
+    }
 
     /**
      * Direct TCP connect to Client (LAN IP, Tailscale IP, or MagicDNS hostname).
@@ -148,10 +208,17 @@ class RemoteSession(
             throw IllegalStateException("Client did not send Hello.")
         }
         applyHello(payload)
-        val ack = HelloAckMessage(true, preferredCodec, "ok")
+        val profile = androidProfile()
+        activeCodec = profile.codec
+        val ack = HelloAckMessage(true, profile.codec, "ok", profile.quality)
         sendRaw(MessageType.HelloAck, ack.encode())
         sessionActive.set(true)
-        _status.value = "Remote: $machineName"
+        framesInWindow = 0
+        bytesInWindow = 0
+        statsWindowStartMs = 0L
+        currentFps = 0.0
+        currentMbps = 0.0
+        publishConnectionStatus()
     }
 
     private fun applyHello(payload: ByteArray) {
@@ -169,12 +236,15 @@ class RemoteSession(
                 val (type, payload) = frame
                 when (type) {
                     MessageType.Frame -> {
+                        noteIncomingBytes(payload.size)
                         val msg = FrameMessage.decode(payload)
+                        activeCodec = msg.codec
                         val bitmap = withContext(Dispatchers.Default) {
                             decoder.decode(msg)
                         }
                         if (bitmap != null) {
                             _frame.emit(bitmap)
+                            notePaintedFrame()
                         }
                     }
                     MessageType.Clipboard -> {
@@ -522,12 +592,12 @@ class RemoteSession(
         }
     }
 
-    suspend fun sendSetCodec(codec: ScreenCodec) {
-        preferredCodec = codec
-        sendRaw(MessageType.SetCodec, SetCodecMessage(codec).encode())
-        if (sessionActive.get() && machineName.isNotEmpty()) {
-            _status.value = "Remote: $machineName"
-        }
+    suspend fun sendSetQuality(quality: StreamQuality) {
+        preferredQuality = StreamQuality.normalize(quality)
+        val profile = androidProfile()
+        activeCodec = profile.codec
+        sendRaw(MessageType.SetCodec, SetCodecMessage(profile.codec, profile.quality).encode())
+        publishConnectionStatus()
     }
 
     suspend fun disconnect() {

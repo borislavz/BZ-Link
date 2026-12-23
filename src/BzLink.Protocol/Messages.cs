@@ -31,24 +31,44 @@ public readonly record struct HelloMessage(string MachineName, int ScreenWidth, 
     }
 }
 
-/// <summary>Master → Client: accept + requested screen codec.</summary>
-public readonly record struct HelloAckMessage(bool Accepted, ScreenCodec Codec, string Reason)
+/// <summary>Master → Client: accept + requested screen codec + quality preset.</summary>
+public readonly record struct HelloAckMessage(
+    bool Accepted,
+    ScreenCodec Codec,
+    string Reason,
+    StreamQuality Quality = StreamQuality.Better)
 {
     public byte[] Encode()
     {
         var reasonBytes = Encoding.UTF8.GetBytes(Reason ?? string.Empty);
-        var buffer = new byte[4 + reasonBytes.Length];
+        // v5: [accepted][codec][quality][reasonLen u16][reason]
+        var buffer = new byte[5 + reasonBytes.Length];
         buffer[0] = Accepted ? (byte)1 : (byte)0;
         buffer[1] = (byte)Codec;
-        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(2, 2), (ushort)reasonBytes.Length);
-        reasonBytes.CopyTo(buffer.AsSpan(4));
+        buffer[2] = (byte)QualityProfile.Normalize(Quality);
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(3, 2), (ushort)reasonBytes.Length);
+        reasonBytes.CopyTo(buffer.AsSpan(5));
         return buffer;
     }
 
     public static HelloAckMessage Decode(ReadOnlySpan<byte> data)
     {
+        // v5:  [accepted][codec][quality][reasonLen u16][reason]
         // v2+: [accepted][codec][reasonLen u16][reason]
         // v1:  [accepted][reasonLen u16][reason] — treat as JPEG
+        if (data.Length >= 5)
+        {
+            var reasonLenV5 = BinaryPrimitives.ReadUInt16LittleEndian(data[3..]);
+            if (5 + reasonLenV5 == data.Length)
+            {
+                return new HelloAckMessage(
+                    data[0] != 0,
+                    (ScreenCodec)data[1],
+                    Encoding.UTF8.GetString(data.Slice(5, reasonLenV5)),
+                    QualityProfile.Normalize((StreamQuality)data[2]));
+            }
+        }
+
         if (data.Length >= 4)
         {
             var reasonLenV2 = BinaryPrimitives.ReadUInt16LittleEndian(data[2..]);
@@ -57,7 +77,8 @@ public readonly record struct HelloAckMessage(bool Accepted, ScreenCodec Codec, 
                 return new HelloAckMessage(
                     data[0] != 0,
                     (ScreenCodec)data[1],
-                    Encoding.UTF8.GetString(data.Slice(4, reasonLenV2)));
+                    Encoding.UTF8.GetString(data.Slice(4, reasonLenV2)),
+                    StreamQuality.Better);
             }
         }
 
@@ -65,7 +86,8 @@ public readonly record struct HelloAckMessage(bool Accepted, ScreenCodec Codec, 
         return new HelloAckMessage(
             data[0] != 0,
             ScreenCodec.Jpeg,
-            Encoding.UTF8.GetString(data.Slice(3, reasonLen)));
+            Encoding.UTF8.GetString(data.Slice(3, reasonLen)),
+            StreamQuality.Good);
     }
 }
 
@@ -184,19 +206,26 @@ public readonly record struct KeyEventMessage(ushort VirtualKey, bool IsDown)
         new(BinaryPrimitives.ReadUInt16LittleEndian(data), data[2] != 0);
 }
 
-/// <summary>Master → Client: switch screen codec mid-session.</summary>
-public readonly record struct SetCodecMessage(ScreenCodec Codec)
+/// <summary>Master → Client: switch screen codec / quality mid-session.</summary>
+public readonly record struct SetCodecMessage(
+    ScreenCodec Codec,
+    StreamQuality Quality = StreamQuality.Better)
 {
-    public byte[] Encode() => new[] { (byte)Codec };
+    public byte[] Encode() => new[] { (byte)Codec, (byte)QualityProfile.Normalize(Quality) };
 
     public static SetCodecMessage Decode(ReadOnlySpan<byte> data)
     {
         if (data.Length < 1)
-            return new SetCodecMessage(ScreenCodec.Vp8);
+            return new SetCodecMessage(ScreenCodec.Vp8, StreamQuality.Better);
+
         var codec = (ScreenCodec)data[0];
-        return codec is ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1
-            ? new SetCodecMessage(codec)
-            : new SetCodecMessage(ScreenCodec.Vp8);
+        if (codec is not (ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1))
+            codec = ScreenCodec.Vp8;
+
+        var quality = data.Length >= 2
+            ? QualityProfile.Normalize((StreamQuality)data[1])
+            : StreamQuality.Better;
+        return new SetCodecMessage(codec, quality);
     }
 }
 

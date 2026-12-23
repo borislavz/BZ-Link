@@ -133,7 +133,7 @@ public partial class MainWindow : Window
             _session = new RemoteSession();
             WireSession(_session);
 
-            _session.PreferredCodec = SelectedCodec();
+            _session.PreferredQuality = SelectedQuality();
             await _session.ConnectAsync(resolvedHost, port);
             _connected = true;
             SetConnectedUi(connecting: false);
@@ -148,34 +148,32 @@ public partial class MainWindow : Window
         }
     }
 
-    private ScreenCodec SelectedCodec()
+    private StreamQuality SelectedQuality()
     {
-        if (CodecBox.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        if (QualityBox.SelectedItem is ComboBoxItem item && item.Tag is string tag)
         {
-            if (string.Equals(tag, "av1", StringComparison.OrdinalIgnoreCase))
-                return ScreenCodec.Av1;
-            if (string.Equals(tag, "vp9", StringComparison.OrdinalIgnoreCase))
-                return ScreenCodec.Vp9;
-            if (string.Equals(tag, "jpeg", StringComparison.OrdinalIgnoreCase))
-                return ScreenCodec.Jpeg;
+            if (string.Equals(tag, "best", StringComparison.OrdinalIgnoreCase))
+                return StreamQuality.Best;
+            if (string.Equals(tag, "good", StringComparison.OrdinalIgnoreCase))
+                return StreamQuality.Good;
         }
 
-        return ScreenCodec.Vp8;
+        return StreamQuality.Better;
     }
 
-    private async void CodecBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void QualityBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_connected || _session is null || !IsLoaded)
             return;
 
-        var codec = SelectedCodec();
+        var quality = SelectedQuality();
         try
         {
-            await _session.SendSetCodecAsync(codec);
+            await _session.SendSetQualityAsync(quality);
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Codec switch failed: {ex.Message}";
+            StatusText.Text = $"Quality switch failed: {ex.Message}";
         }
     }
 
@@ -346,7 +344,7 @@ public partial class MainWindow : Window
         ConnectButton.IsEnabled = idle;
         HostBox.IsEnabled = idle;
         PortBox.IsEnabled = idle;
-        CodecBox.IsEnabled = !connecting; // allow mid-session codec changes
+        QualityBox.IsEnabled = !connecting; // allow mid-session quality changes
         DisconnectButton.IsEnabled = _connected || connecting;
         RefreshButton.IsEnabled = idle;
         ClipToRemoteButton.IsEnabled = _connected;

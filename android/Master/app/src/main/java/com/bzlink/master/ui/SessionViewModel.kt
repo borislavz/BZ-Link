@@ -12,7 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.bzlink.master.input.WindowsVkMapper
 import com.bzlink.master.protocol.MouseButtonKind
 import com.bzlink.master.protocol.ProtocolConstants
-import com.bzlink.master.protocol.ScreenCodec
+import com.bzlink.master.protocol.StreamQuality
 import com.bzlink.master.session.ConnectionErrors
 import com.bzlink.master.session.DirectEndpoint
 import com.bzlink.master.session.RemoteSession
@@ -34,7 +34,7 @@ data class SessionUiState(
     val screenHeight: Int = 0,
     val showKeyboard: Boolean = false,
     val selectMode: Boolean = false,
-    val selectedCodec: ScreenCodec = ScreenCodec.Jpeg,
+    val selectedQuality: StreamQuality = StreamQuality.Better,
 )
 
 class SessionViewModel(app: Application) : AndroidViewModel(app) {
@@ -59,16 +59,16 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value = _ui.value.copy(port = filtered)
     }
 
-    fun onCodecSelected(codec: ScreenCodec) {
-        _ui.value = _ui.value.copy(selectedCodec = codec)
+    fun onQualitySelected(quality: StreamQuality) {
+        _ui.value = _ui.value.copy(selectedQuality = quality)
         val s = session
         if (s != null && _ui.value.connected) {
             viewModelScope.launch {
                 try {
-                    s.sendSetCodec(codec)
+                    s.sendSetQuality(quality)
                 } catch (t: Throwable) {
                     _ui.value = _ui.value.copy(
-                        status = "Codec switch failed: ${ConnectionErrors.format(t)}",
+                        status = "Quality switch failed: ${ConnectionErrors.format(t)}",
                     )
                 }
             }
@@ -98,7 +98,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                 connecting = true,
                 status = "Connecting to ${endpoint.host}:${endpoint.port}…",
             )
-            val s = RemoteSession(preferredCodec = _ui.value.selectedCodec)
+            val s = RemoteSession(preferredQuality = _ui.value.selectedQuality)
             session = s
             collectSession(s)
             try {
@@ -276,7 +276,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                 frame = null,
                 status = "Connecting to ${endpoint.host}:${endpoint.port}…",
             )
-            val s = RemoteSession(preferredCodec = _ui.value.selectedCodec)
+            val s = RemoteSession(preferredQuality = _ui.value.selectedQuality)
             session = s
             collectSession(s)
             try {

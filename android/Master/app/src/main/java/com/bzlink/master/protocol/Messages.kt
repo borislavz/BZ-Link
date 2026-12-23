@@ -29,12 +29,15 @@ data class HelloAckMessage(
     val accepted: Boolean,
     val codec: ScreenCodec,
     val reason: String,
+    val quality: StreamQuality = StreamQuality.Better,
 ) {
     fun encode(): ByteArray {
         val reasonBytes = reason.toByteArray(StandardCharsets.UTF_8)
-        val buf = ByteBuffer.allocate(4 + reasonBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+        // v5: [accepted][codec][quality][reasonLen u16][reason]
+        val buf = ByteBuffer.allocate(5 + reasonBytes.size).order(ByteOrder.LITTLE_ENDIAN)
         buf.put(if (accepted) 1 else 0)
         buf.put(codec.id)
+        buf.put(StreamQuality.normalize(quality).id)
         buf.putShort(reasonBytes.size.toShort())
         buf.put(reasonBytes)
         return buf.array()
@@ -141,8 +144,11 @@ data class KeyEventMessage(val virtualKey: UShort, val isDown: Boolean) {
     }
 }
 
-data class SetCodecMessage(val codec: ScreenCodec) {
-    fun encode(): ByteArray = byteArrayOf(codec.id)
+data class SetCodecMessage(
+    val codec: ScreenCodec,
+    val quality: StreamQuality = StreamQuality.Better,
+) {
+    fun encode(): ByteArray = byteArrayOf(codec.id, StreamQuality.normalize(quality).id)
 }
 
 /** Bidirectional UTF-8 text clipboard (frame payload = raw UTF-8). */

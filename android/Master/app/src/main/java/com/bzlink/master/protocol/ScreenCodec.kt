@@ -23,7 +23,7 @@ value class FrameFlags(val value: Byte) {
 }
 
 object ProtocolConstants {
-    const val PROTOCOL_VERSION = 4
+    const val PROTOCOL_VERSION = 5
     const val SESSION_PORT = 19500
     const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
     const val MAX_CLIPBOARD_UTF8_BYTES = 1024 * 1024
