@@ -16,11 +16,19 @@ import com.bzlink.master.protocol.StreamQuality
 import com.bzlink.master.session.ConnectionErrors
 import com.bzlink.master.session.DirectEndpoint
 import com.bzlink.master.session.RemoteSession
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+enum class ActiveTransfer {
+    None,
+    Upload,
+    Download,
+}
 
 data class SessionUiState(
     /** Default Tailscale CGNAT prefix; user completes octets or clears for LAN. */
@@ -35,12 +43,14 @@ data class SessionUiState(
     val showKeyboard: Boolean = false,
     val selectMode: Boolean = false,
     val selectedQuality: StreamQuality = StreamQuality.Better,
+    val activeTransfer: ActiveTransfer = ActiveTransfer.None,
 )
 
 class SessionViewModel(app: Application) : AndroidViewModel(app) {
     // Keep a single Application ctor so ViewModelProvider can reflectively
     // instantiate this AndroidViewModel (extra default params break launch).
     private var session: RemoteSession? = null
+    private var transferJob: Job? = null
 
     private val _ui = MutableStateFlow(
         SessionUiState(
@@ -231,21 +241,38 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Upload: send one local file to Client Desktop. */
+    /** Upload: send one local file to Client Desktop. While active, tap again to cancel. */
     fun uploadUri(uri: Uri) {
+        if (_ui.value.activeTransfer == ActiveTransfer.Upload) {
+            cancelTransfer()
+            return
+        }
         if (!_ui.value.connected || session == null) {
             _ui.value = _ui.value.copy(status = "Connect first, then tap Upload.")
             return
         }
-        viewModelScope.launch {
+        if (_ui.value.activeTransfer != ActiveTransfer.None) return
+        transferJob = viewModelScope.launch {
+            _ui.value = _ui.value.copy(activeTransfer = ActiveTransfer.Upload)
             try {
                 session?.uploadFile(getApplication(), uri)
+            } catch (t: CancellationException) {
+                _ui.value = _ui.value.copy(status = "Upload cancelled.")
+                throw t
             } catch (t: Throwable) {
                 _ui.value = _ui.value.copy(
                     status = "Upload failed: ${ConnectionErrors.format(t)}",
                 )
+            } finally {
+                _ui.value = _ui.value.copy(activeTransfer = ActiveTransfer.None)
+                transferJob = null
             }
         }
+    }
+
+    fun cancelTransfer() {
+        session?.cancelFileTransfer()
+        transferJob?.cancel()
     }
 
     /**
@@ -289,8 +316,20 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                     status = s.status.value,
                 )
                 val path = ensureProofUploadFile(uploadPath)
-                s.uploadFilePath(path)
+                _ui.value = _ui.value.copy(activeTransfer = ActiveTransfer.Upload)
+                try {
+                    s.uploadFilePath(path)
+                } finally {
+                    _ui.value = _ui.value.copy(activeTransfer = ActiveTransfer.None)
+                }
+            } catch (t: CancellationException) {
+                _ui.value = _ui.value.copy(
+                    activeTransfer = ActiveTransfer.None,
+                    status = "Upload cancelled.",
+                )
+                throw t
             } catch (t: Throwable) {
+                _ui.value = _ui.value.copy(activeTransfer = ActiveTransfer.None)
                 if (!_ui.value.connected) {
                     session = null
                     _ui.value = _ui.value.copy(
@@ -330,19 +369,31 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         return file.absolutePath
     }
 
-    /** Download: Client picks a file; save under Master Downloads. */
+    /** Download: Client picks a file; save under Master Downloads. While active, tap again to cancel. */
     fun requestDownload() {
+        if (_ui.value.activeTransfer == ActiveTransfer.Download) {
+            cancelTransfer()
+            return
+        }
         if (!_ui.value.connected || session == null) {
             _ui.value = _ui.value.copy(status = "Connect first, then tap Download.")
             return
         }
-        viewModelScope.launch {
+        if (_ui.value.activeTransfer != ActiveTransfer.None) return
+        transferJob = viewModelScope.launch {
+            _ui.value = _ui.value.copy(activeTransfer = ActiveTransfer.Download)
             try {
                 session?.requestDownload(getApplication())
+            } catch (t: CancellationException) {
+                _ui.value = _ui.value.copy(status = "Download cancelled.")
+                throw t
             } catch (t: Throwable) {
                 _ui.value = _ui.value.copy(
                     status = "Download failed: ${ConnectionErrors.format(t)}",
                 )
+            } finally {
+                _ui.value = _ui.value.copy(activeTransfer = ActiveTransfer.None)
+                transferJob = null
             }
         }
     }

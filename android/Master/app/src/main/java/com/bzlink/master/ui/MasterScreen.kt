@@ -96,7 +96,13 @@ fun MasterApp(viewModel: SessionViewModel) {
             onToggleSelectMode = viewModel::toggleSelectMode,
             onClipToRemote = viewModel::sendClipboardToRemote,
             onClipFromRemote = viewModel::syncClipboardFromRemote,
-            onUpload = { pickUpload.launch("*/*") },
+            onUpload = {
+                if (state.activeTransfer == ActiveTransfer.Upload) {
+                    viewModel.cancelTransfer()
+                } else if (state.activeTransfer == ActiveTransfer.None) {
+                    pickUpload.launch("*/*")
+                }
+            },
             onDownload = viewModel::requestDownload,
             onSelectComplete = viewModel::completeSelectDrag,
             onMove = viewModel::sendMouseMove,
@@ -288,15 +294,25 @@ fun MasterScreen(
             ) {
                 TextButton(
                     onClick = onUpload,
+                    enabled = state.activeTransfer != ActiveTransfer.Download,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text("Upload", color = Fg, fontSize = 12.sp)
+                    Text(
+                        if (state.activeTransfer == ActiveTransfer.Upload) "CANCEL" else "Upload",
+                        color = Fg,
+                        fontSize = 12.sp,
+                    )
                 }
                 TextButton(
                     onClick = onDownload,
+                    enabled = state.activeTransfer != ActiveTransfer.Upload,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text("Download", color = Fg, fontSize = 12.sp)
+                    Text(
+                        if (state.activeTransfer == ActiveTransfer.Download) "CANCEL" else "Download",
+                        color = Fg,
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }

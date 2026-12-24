@@ -19,6 +19,9 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ClientListItem> _clients = new();
     private RemoteSession? _session;
     private bool _connected;
+    private enum ActiveTransfer { None, Upload, Download }
+    private ActiveTransfer _activeTransfer;
+    private CancellationTokenSource? _transferCts;
     private bool _listCollapsed;
     private BitmapSource? _pendingFrame;
     private int _frameUiPosted;
@@ -303,6 +306,12 @@ public partial class MainWindow : Window
     private async void Upload_Click(object sender, RoutedEventArgs e)
     {
         if (_session is null || !_connected) return;
+        if (_activeTransfer == ActiveTransfer.Upload)
+        {
+            CancelActiveTransfer();
+            return;
+        }
+        if (_activeTransfer != ActiveTransfer.None) return;
 
         string? path = Environment.GetEnvironmentVariable("BZLINK_PROOF_UPLOAD_FILE");
         if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path))
@@ -318,12 +327,15 @@ public partial class MainWindow : Window
             path = dlg.FileName;
         }
 
-        UploadButton.IsEnabled = false;
-        DownloadButton.IsEnabled = false;
+        BeginTransferUi(ActiveTransfer.Upload);
         try
         {
             StatusText.Text = $"Uploading {System.IO.Path.GetFileName(path)}…";
-            await _session.UploadFileAsync(path);
+            await _session.UploadFileAsync(path, _transferCts!.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = "Upload cancelled.";
         }
         catch (Exception ex)
         {
@@ -331,19 +343,28 @@ public partial class MainWindow : Window
         }
         finally
         {
-            UploadButton.IsEnabled = _connected;
-            DownloadButton.IsEnabled = _connected;
+            EndTransferUi();
         }
     }
 
     private async void Download_Click(object sender, RoutedEventArgs e)
     {
         if (_session is null || !_connected) return;
-        UploadButton.IsEnabled = false;
-        DownloadButton.IsEnabled = false;
+        if (_activeTransfer == ActiveTransfer.Download)
+        {
+            CancelActiveTransfer();
+            return;
+        }
+        if (_activeTransfer != ActiveTransfer.None) return;
+
+        BeginTransferUi(ActiveTransfer.Download);
         try
         {
-            await _session.RequestDownloadAsync();
+            await _session.RequestDownloadAsync(_transferCts!.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = "Download cancelled.";
         }
         catch (Exception ex)
         {
@@ -351,9 +372,48 @@ public partial class MainWindow : Window
         }
         finally
         {
-            UploadButton.IsEnabled = _connected;
-            DownloadButton.IsEnabled = _connected;
+            EndTransferUi();
         }
+    }
+
+    private void BeginTransferUi(ActiveTransfer kind)
+    {
+        _transferCts?.Dispose();
+        _transferCts = new CancellationTokenSource();
+        _activeTransfer = kind;
+        if (kind == ActiveTransfer.Upload)
+        {
+            UploadButton.Content = "CANCEL";
+            UploadButton.ToolTip = "Cancel the upload in progress";
+            UploadButton.IsEnabled = true;
+            DownloadButton.IsEnabled = false;
+        }
+        else
+        {
+            DownloadButton.Content = "CANCEL";
+            DownloadButton.ToolTip = "Cancel the download in progress";
+            DownloadButton.IsEnabled = true;
+            UploadButton.IsEnabled = false;
+        }
+    }
+
+    private void EndTransferUi()
+    {
+        _activeTransfer = ActiveTransfer.None;
+        _transferCts?.Dispose();
+        _transferCts = null;
+        UploadButton.Content = "Upload";
+        UploadButton.ToolTip = "Upload: send one local file to Client Desktop";
+        DownloadButton.Content = "Download";
+        DownloadButton.ToolTip = "Download: Client picks a file; save to Master Downloads";
+        UploadButton.IsEnabled = _connected;
+        DownloadButton.IsEnabled = _connected;
+    }
+
+    private void CancelActiveTransfer()
+    {
+        _transferCts?.Cancel();
+        _session?.CancelFileTransfer();
     }
 
     private void SetConnectedUi(bool connecting)
@@ -367,8 +427,13 @@ public partial class MainWindow : Window
         RefreshButton.IsEnabled = idle;
         ClipToRemoteButton.IsEnabled = _connected;
         ClipFromRemoteButton.IsEnabled = _connected;
-        UploadButton.IsEnabled = _connected;
-        DownloadButton.IsEnabled = _connected;
+        if (_activeTransfer == ActiveTransfer.None)
+        {
+            UploadButton.Content = "Upload";
+            DownloadButton.Content = "Download";
+            UploadButton.IsEnabled = _connected;
+            DownloadButton.IsEnabled = _connected;
+        }
     }
 
     private async Task DisposeSessionAsync()

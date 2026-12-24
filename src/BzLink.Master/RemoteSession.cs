@@ -30,6 +30,7 @@ internal sealed class RemoteSession : IAsyncDisposable
     private TaskCompletionSource<FileAckMessage>? _fileAckWaiter;
     private TaskCompletionSource<string>? _downloadDoneWaiter;
     private IncomingDownload? _download;
+    private uint _activeUploadTransferId;
 
     public string MachineName { get; private set; } = "";
     public int ScreenWidth { get; private set; }
@@ -326,6 +327,7 @@ internal sealed class RemoteSession : IAsyncDisposable
                 throw new FileNotFoundException("File not found.", localPath);
 
             var transferId = (uint)Random.Shared.Next(1, int.MaxValue);
+            _activeUploadTransferId = transferId;
             var totalChunks = info.Length == 0
                 ? 1u
                 : (uint)((info.Length + FileTransferConstants.ChunkBytes - 1) / FileTransferConstants.ChunkBytes);
@@ -336,55 +338,75 @@ internal sealed class RemoteSession : IAsyncDisposable
                 totalChunks,
                 info.Name);
 
-            var accepted = await SendAndWaitAckAsync(MessageType.FileOffer, offer.Encode(), transferId, ct)
-                .ConfigureAwait(false);
-            if (accepted.Status != FileAckStatus.Accepted)
-                throw new InvalidOperationException(accepted.Message is { Length: > 0 } ? accepted.Message : "Upload rejected.");
-
-            StatusChanged?.Invoke($"Uploading {info.Name}…");
-            await using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var buffer = new byte[FileTransferConstants.ChunkBytes];
-            uint index = 0;
-            while (true)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                var read = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
-                byte[] data;
-                if (info.Length == 0)
-                {
-                    data = Array.Empty<byte>();
-                }
-                else
-                {
-                    if (read <= 0)
-                        break;
-                    data = buffer.AsSpan(0, read).ToArray();
-                }
-
-                await SendAsync(MessageType.FileChunk, new FileChunkMessage(transferId, index, data).Encode())
+                var accepted = await SendAndWaitAckAsync(MessageType.FileOffer, offer.Encode(), transferId, ct)
                     .ConfigureAwait(false);
-                index++;
-                var pct = totalChunks == 0 ? 0 : (int)(index * 100u / totalChunks);
-                StatusChanged?.Invoke($"Uploading {info.Name}… {pct}%");
-                // Optional slowdown so status text stays readable / capturable during local proof runs.
-                if (string.Equals(Environment.GetEnvironmentVariable("BZLINK_PROOF_SLOW_TRANSFER"), "1",
-                        StringComparison.Ordinal))
-                    await Task.Delay(40, ct).ConfigureAwait(false);
-                if (info.Length == 0 || index >= totalChunks)
-                    break;
+                if (accepted.Status != FileAckStatus.Accepted)
+                    throw new InvalidOperationException(accepted.Message is { Length: > 0 } ? accepted.Message : "Upload rejected.");
+
+                StatusChanged?.Invoke($"Uploading {info.Name}…");
+                await using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var buffer = new byte[FileTransferConstants.ChunkBytes];
+                uint index = 0;
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var read = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                    byte[] data;
+                    if (info.Length == 0)
+                    {
+                        data = Array.Empty<byte>();
+                    }
+                    else
+                    {
+                        if (read <= 0)
+                            break;
+                        data = buffer.AsSpan(0, read).ToArray();
+                    }
+
+                    await SendAsync(MessageType.FileChunk, new FileChunkMessage(transferId, index, data).Encode())
+                        .ConfigureAwait(false);
+                    index++;
+                    var pct = totalChunks == 0 ? 0 : (int)(index * 100u / totalChunks);
+                    StatusChanged?.Invoke($"Uploading {info.Name}… {pct}%");
+                    // Optional slowdown so status text stays readable / capturable during local proof runs.
+                    if (string.Equals(Environment.GetEnvironmentVariable("BZLINK_PROOF_SLOW_TRANSFER"), "1",
+                            StringComparison.Ordinal))
+                        await Task.Delay(40, ct).ConfigureAwait(false);
+                    if (info.Length == 0 || index >= totalChunks)
+                        break;
+                }
+
+                var complete = await WaitAckAsync(transferId, ct).ConfigureAwait(false);
+                if (complete.Status != FileAckStatus.Complete)
+                    throw new InvalidOperationException(complete.Message is { Length: > 0 } ? complete.Message : "Upload failed.");
+
+                StatusChanged?.Invoke(
+                    string.IsNullOrWhiteSpace(complete.Message)
+                        ? $"Uploaded {info.Name} to Client Desktop."
+                        : $"Uploaded to Client Desktop: {complete.Message}");
             }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    await SendAsync(
+                            MessageType.FileAck,
+                            new FileAckMessage(transferId, FileAckStatus.Cancelled, "Cancelled by Master.").Encode())
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    /* best effort */
+                }
 
-            var complete = await WaitAckAsync(transferId, ct).ConfigureAwait(false);
-            if (complete.Status != FileAckStatus.Complete)
-                throw new InvalidOperationException(complete.Message is { Length: > 0 } ? complete.Message : "Upload failed.");
-
-            StatusChanged?.Invoke(
-                string.IsNullOrWhiteSpace(complete.Message)
-                    ? $"Uploaded {info.Name} to Client Desktop."
-                    : $"Uploaded to Client Desktop: {complete.Message}");
+                throw;
+            }
         }
         finally
         {
+            _activeUploadTransferId = 0;
             _fileAckWaiter = null;
             _fileLock.Release();
         }
@@ -403,8 +425,16 @@ internal sealed class RemoteSession : IAsyncDisposable
             _downloadDoneWaiter = doneWaiter;
             await SendAsync(MessageType.FilePickRequest, Array.Empty<byte>()).ConfigureAwait(false);
 
-            using var reg1 = ct.Register(() => ackWaiter.TrySetCanceled(ct));
-            using var reg2 = ct.Register(() => doneWaiter.TrySetCanceled(ct));
+            using var reg1 = ct.Register(() =>
+            {
+                AbortIncomingDownload("Cancelled by Master.");
+                ackWaiter.TrySetCanceled(ct);
+            });
+            using var reg2 = ct.Register(() =>
+            {
+                AbortIncomingDownload("Cancelled by Master.");
+                doneWaiter.TrySetCanceled(ct);
+            });
             var finished = await Task.WhenAny(ackWaiter.Task, doneWaiter.Task).ConfigureAwait(false);
             if (finished == ackWaiter.Task)
             {
@@ -425,6 +455,47 @@ internal sealed class RemoteSession : IAsyncDisposable
             _fileAckWaiter = null;
             _downloadDoneWaiter = null;
             _fileLock.Release();
+        }
+    }
+
+    /// <summary>Stop an in-flight Master→Client upload wait / Client→Master download receive.</summary>
+    public void CancelFileTransfer()
+    {
+        AbortIncomingDownload("Cancelled by Master.");
+        var uploadId = _activeUploadTransferId;
+        if (uploadId != 0)
+        {
+            try
+            {
+                _ = SendAsync(
+                    MessageType.FileAck,
+                    new FileAckMessage(uploadId, FileAckStatus.Cancelled, "Cancelled by Master.").Encode());
+            }
+            catch
+            {
+                /* best effort */
+            }
+        }
+
+        _fileAckWaiter?.TrySetCanceled();
+        _downloadDoneWaiter?.TrySetCanceled();
+    }
+
+    private void AbortIncomingDownload(string reason)
+    {
+        var download = _download;
+        if (download is null)
+            return;
+        var id = download.TransferId;
+        download.Dispose();
+        _download = null;
+        try
+        {
+            _ = SendAsync(MessageType.FileAck, new FileAckMessage(id, FileAckStatus.Cancelled, reason).Encode());
+        }
+        catch
+        {
+            /* best effort */
         }
     }
 

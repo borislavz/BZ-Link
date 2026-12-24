@@ -250,9 +250,18 @@ internal sealed class SessionServer : IAsyncDisposable
                         break;
                     }
                     case MessageType.FileAck:
-                        // Master ack during Client→Master send is handled inside SendPickedFileAsync via a side channel;
-                        // ignore unexpected acks here.
+                    {
+                        // Master may cancel a Master→Client upload mid-stream.
+                        var ack = FileAckMessage.Decode(msg.Value.Payload);
+                        if (ack.Status == FileAckStatus.Cancelled)
+                        {
+                            upload?.Dispose();
+                            upload = null;
+                            Console.WriteLine("Master cancelled upload.");
+                        }
+                        // Client→Master send acks are handled inside SendPickedFileAsync via a side channel.
                         break;
+                    }
                     case MessageType.Disconnect:
                         Console.WriteLine("Master requested disconnect.");
                         sessionCts.Cancel();

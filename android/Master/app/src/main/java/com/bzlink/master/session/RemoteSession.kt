@@ -28,12 +28,14 @@ import com.bzlink.master.protocol.QualityProfile
 import com.bzlink.master.protocol.ScreenCodec
 import com.bzlink.master.protocol.SetCodecMessage
 import com.bzlink.master.protocol.StreamQuality
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -45,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.InputStream
@@ -98,6 +101,8 @@ class RemoteSession(
     private var fileAckWaiter: CompletableDeferred<FileAckMessage>? = null
     private var downloadDoneWaiter: CompletableDeferred<String>? = null
     private var incomingDownload: IncomingDownload? = null
+    @Volatile
+    private var activeUploadTransferId: UInt = 0u
 
     private var framesInWindow = 0
     private var bytesInWindow = 0L
@@ -308,59 +313,74 @@ class RemoteSession(
                     ?: throw IllegalStateException("Could not read selected file.")
             }
             val transferId = Random.nextInt(1, Int.MAX_VALUE).toUInt()
-            val totalChunks = if (size == 0L) {
-                1u
-            } else {
-                ((size + FileTransferConstants.CHUNK_BYTES - 1) / FileTransferConstants.CHUNK_BYTES).toUInt()
-            }
-            val offer = FileOfferMessage(
-                transferId,
-                FileTransferDirection.MasterToClient,
-                size,
-                totalChunks,
-                name,
-            )
-            val accepted = sendAndWaitAck(MessageType.FileOffer, offer.encode())
-            if (accepted.status != FileAckStatus.Accepted) {
-                throw IllegalStateException(
-                    accepted.message.ifBlank { "Upload rejected." },
+            activeUploadTransferId = transferId
+            try {
+                val totalChunks = if (size == 0L) {
+                    1u
+                } else {
+                    ((size + FileTransferConstants.CHUNK_BYTES - 1) / FileTransferConstants.CHUNK_BYTES).toUInt()
+                }
+                val offer = FileOfferMessage(
+                    transferId,
+                    FileTransferDirection.MasterToClient,
+                    size,
+                    totalChunks,
+                    name,
                 )
-            }
-            _status.value = "Uploading $name…"
-            withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    val buffer = ByteArray(FileTransferConstants.CHUNK_BYTES)
-                    var index = 0u
-                    if (size == 0L) {
-                        sendRaw(
-                            MessageType.FileChunk,
-                            FileChunkMessage(transferId, 0u, ByteArray(0)).encode(),
-                        )
-                    } else {
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            val data = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                val accepted = sendAndWaitAck(MessageType.FileOffer, offer.encode())
+                if (accepted.status != FileAckStatus.Accepted) {
+                    throw IllegalStateException(
+                        accepted.message.ifBlank { "Upload rejected." },
+                    )
+                }
+                _status.value = "Uploading $name…"
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = ByteArray(FileTransferConstants.CHUNK_BYTES)
+                        var index = 0u
+                        if (size == 0L) {
                             sendRaw(
                                 MessageType.FileChunk,
-                                FileChunkMessage(transferId, index, data).encode(),
+                                FileChunkMessage(transferId, 0u, ByteArray(0)).encode(),
                             )
-                            index++
-                            val pct = if (totalChunks == 0u) 0 else ((index * 100u) / totalChunks).toInt()
-                            _status.value = "Uploading $name… $pct%"
-                            if (index >= totalChunks) break
+                        } else {
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                val data = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                                sendRaw(
+                                    MessageType.FileChunk,
+                                    FileChunkMessage(transferId, index, data).encode(),
+                                )
+                                index++
+                                val pct = if (totalChunks == 0u) 0 else ((index * 100u) / totalChunks).toInt()
+                                _status.value = "Uploading $name… $pct%"
+                                if (index >= totalChunks) break
+                            }
                         }
-                    }
-                } ?: throw IllegalStateException("Could not open selected file.")
-            }
-            val complete = waitAck()
-            if (complete.status != FileAckStatus.Complete) {
-                throw IllegalStateException(complete.message.ifBlank { "Upload failed." })
-            }
-            _status.value = if (complete.message.isNotBlank()) {
-                "Uploaded to Client Desktop: ${complete.message}"
-            } else {
-                "Uploaded $name to Client Desktop."
+                    } ?: throw IllegalStateException("Could not open selected file.")
+                }
+                val complete = waitAck()
+                if (complete.status != FileAckStatus.Complete) {
+                    throw IllegalStateException(complete.message.ifBlank { "Upload failed." })
+                }
+                _status.value = if (complete.message.isNotBlank()) {
+                    "Uploaded to Client Desktop: ${complete.message}"
+                } else {
+                    "Uploaded $name to Client Desktop."
+                }
+            } catch (t: CancellationException) {
+                try {
+                    sendRaw(
+                        MessageType.FileAck,
+                        FileAckMessage(transferId, FileAckStatus.Cancelled, "Cancelled by Master.").encode(),
+                    )
+                } catch (_: Throwable) {
+                }
+                throw t
+            } finally {
+                activeUploadTransferId = 0u
             }
         }
     }
@@ -373,61 +393,111 @@ class RemoteSession(
             val name = file.name
             val size = file.length()
             val transferId = Random.nextInt(1, Int.MAX_VALUE).toUInt()
-            val totalChunks = if (size == 0L) {
-                1u
-            } else {
-                ((size + FileTransferConstants.CHUNK_BYTES - 1) / FileTransferConstants.CHUNK_BYTES).toUInt()
-            }
-            val offer = FileOfferMessage(
-                transferId,
-                FileTransferDirection.MasterToClient,
-                size,
-                totalChunks,
-                name,
-            )
-            val accepted = sendAndWaitAck(MessageType.FileOffer, offer.encode())
-            if (accepted.status != FileAckStatus.Accepted) {
-                throw IllegalStateException(accepted.message.ifBlank { "Upload rejected." })
-            }
-            _status.value = "Uploading $name…"
-            withContext(Dispatchers.IO) {
-                file.inputStream().use { input ->
-                    val buffer = ByteArray(FileTransferConstants.CHUNK_BYTES)
-                    var index = 0u
-                    if (size == 0L) {
-                        sendRaw(
-                            MessageType.FileChunk,
-                            FileChunkMessage(transferId, 0u, ByteArray(0)).encode(),
-                        )
-                    } else {
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            val data = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+            activeUploadTransferId = transferId
+            try {
+                val totalChunks = if (size == 0L) {
+                    1u
+                } else {
+                    ((size + FileTransferConstants.CHUNK_BYTES - 1) / FileTransferConstants.CHUNK_BYTES).toUInt()
+                }
+                val offer = FileOfferMessage(
+                    transferId,
+                    FileTransferDirection.MasterToClient,
+                    size,
+                    totalChunks,
+                    name,
+                )
+                val accepted = sendAndWaitAck(MessageType.FileOffer, offer.encode())
+                if (accepted.status != FileAckStatus.Accepted) {
+                    throw IllegalStateException(accepted.message.ifBlank { "Upload rejected." })
+                }
+                _status.value = "Uploading $name…"
+                withContext(Dispatchers.IO) {
+                    file.inputStream().use { input ->
+                        val buffer = ByteArray(FileTransferConstants.CHUNK_BYTES)
+                        var index = 0u
+                        if (size == 0L) {
                             sendRaw(
                                 MessageType.FileChunk,
-                                FileChunkMessage(transferId, index, data).encode(),
+                                FileChunkMessage(transferId, 0u, ByteArray(0)).encode(),
                             )
-                            index++
-                            val pct = if (totalChunks == 0u) 0 else ((index * 100u) / totalChunks).toInt()
-                            val status = "Uploading $name… $pct%"
-                            _status.value = status
-                            android.util.Log.i("BzLinkProof", "STATUS:$status")
-                            // Linger early so proof screenshots can catch a mid-transfer percent.
-                            kotlinx.coroutines.delay(if (pct in 1..40) 400 else 60)
-                            if (index >= totalChunks) break
+                        } else {
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                val data = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                                sendRaw(
+                                    MessageType.FileChunk,
+                                    FileChunkMessage(transferId, index, data).encode(),
+                                )
+                                index++
+                                val pct = if (totalChunks == 0u) 0 else ((index * 100u) / totalChunks).toInt()
+                                val status = "Uploading $name… $pct%"
+                                _status.value = status
+                                android.util.Log.i("BzLinkProof", "STATUS:$status")
+                                // Linger early so proof screenshots can catch a mid-transfer percent.
+                                kotlinx.coroutines.delay(if (pct in 1..40) 400 else 60)
+                                if (index >= totalChunks) break
+                            }
                         }
                     }
                 }
+                val complete = waitAck()
+                if (complete.status != FileAckStatus.Complete) {
+                    throw IllegalStateException(complete.message.ifBlank { "Upload failed." })
+                }
+                _status.value = if (complete.message.isNotBlank()) {
+                    "Uploaded to Client Desktop: ${complete.message}"
+                } else {
+                    "Uploaded $name to Client Desktop."
+                }
+            } catch (t: CancellationException) {
+                try {
+                    sendRaw(
+                        MessageType.FileAck,
+                        FileAckMessage(transferId, FileAckStatus.Cancelled, "Cancelled by Master.").encode(),
+                    )
+                } catch (_: Throwable) {
+                }
+                throw t
+            } finally {
+                activeUploadTransferId = 0u
             }
-            val complete = waitAck()
-            if (complete.status != FileAckStatus.Complete) {
-                throw IllegalStateException(complete.message.ifBlank { "Upload failed." })
+        }
+    }
+
+    /** Abort in-flight upload waiters / incoming download from the UI CANCEL control. */
+    fun cancelFileTransfer() {
+        abortIncomingDownload("Cancelled by Master.")
+        val uploadId = activeUploadTransferId
+        if (uploadId != 0u) {
+            scope.launch {
+                try {
+                    sendRaw(
+                        MessageType.FileAck,
+                        FileAckMessage(uploadId, FileAckStatus.Cancelled, "Cancelled by Master.").encode(),
+                    )
+                } catch (_: Throwable) {
+                }
             }
-            _status.value = if (complete.message.isNotBlank()) {
-                "Uploaded to Client Desktop: ${complete.message}"
-            } else {
-                "Uploaded $name to Client Desktop."
+        }
+        fileAckWaiter?.cancel()
+        downloadDoneWaiter?.cancel()
+    }
+
+    private fun abortIncomingDownload(reason: String) {
+        val download = incomingDownload ?: return
+        val id = download.transferId
+        download.close(false)
+        incomingDownload = null
+        scope.launch {
+            try {
+                sendRaw(
+                    MessageType.FileAck,
+                    FileAckMessage(id, FileAckStatus.Cancelled, reason).encode(),
+                )
+            } catch (_: Throwable) {
             }
         }
     }
@@ -454,6 +524,10 @@ class RemoteSession(
                         else -> Unit
                     }
                 }
+            } catch (t: CancellationException) {
+                abortIncomingDownload("Cancelled by Master.")
+                _status.value = "Download cancelled."
+                throw t
             } finally {
                 fileAckWaiter = null
                 downloadDoneWaiter = null
