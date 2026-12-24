@@ -503,7 +503,7 @@ fun MasterScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        "Quality Good/Better/Best picks encode budgets; Android uses JPEG automatically (VP8 decode not shipped yet).",
+                        "Quality Good/Better/Best are ceilings; Client adapts down from live Mbps/backpressure. Android uses JPEG automatically (VP8 decode not shipped yet).",
                         color = Muted.copy(alpha = 0.7f),
                         fontSize = 11.sp,
                     )

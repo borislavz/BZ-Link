@@ -22,6 +22,10 @@ enum class MessageType(val id: Byte) {
     FileAck(42),
     /** Master asks Client to pick a local file and send it. */
     FilePickRequest(43),
+    /** Master → Client: observed receive Mbps / drop pressure for adaptive encode. */
+    NetworkStats(50),
+    /** Client → Master: current adaptive encode budget vs quality ceiling. */
+    AdaptStatus(51),
     Disconnect(90);
 
     companion object {

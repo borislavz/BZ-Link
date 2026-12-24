@@ -73,4 +73,49 @@ public readonly record struct QualityProfile(
         StreamQuality.Better => "Better",
         _ => "Good",
     };
+
+    /// <summary>
+    /// Lowest encode budget that still meets this quality floor.
+    /// Adaptation may step between <see cref="For"/> (ceiling) and this floor; below the
+    /// floor VP8 may fall back to thin JPEG only when the path cannot hold VP8.
+    /// </summary>
+    public static QualityProfile Floor(StreamQuality quality, ScreenCodec? codecOverride = null)
+    {
+        var q = Normalize(quality);
+        var profile = q switch
+        {
+            StreamQuality.Best => new QualityProfile(
+                StreamQuality.Best,
+                ScreenCodec.Vp8,
+                MaxWidth: 1280,
+                BitRate: 1_500_000,
+                CpuUsed: 6,
+                Fps: 8,
+                JpegQuality: 55),
+            StreamQuality.Better => new QualityProfile(
+                StreamQuality.Better,
+                ScreenCodec.Vp8,
+                MaxWidth: 1280,
+                BitRate: 1_200_000,
+                CpuUsed: 7,
+                Fps: 6,
+                JpegQuality: 50),
+            _ => new QualityProfile(
+                StreamQuality.Good,
+                ScreenCodec.Vp8,
+                MaxWidth: 960,
+                BitRate: 800_000,
+                CpuUsed: 8,
+                Fps: 4,
+                JpegQuality: 40),
+        };
+
+        if (codecOverride is null)
+            return profile;
+
+        var codec = codecOverride.Value is ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1
+            ? codecOverride.Value
+            : ScreenCodec.Vp8;
+        return profile with { Codec = codec };
+    }
 }

@@ -151,6 +151,73 @@ data class SetCodecMessage(
     fun encode(): ByteArray = byteArrayOf(codec.id, StreamQuality.normalize(quality).id)
 }
 
+/** Master → Client: live receive observations for adaptive encode budgets. */
+data class NetworkStatsMessage(
+    val mbps: Float,
+    val droppedFrames: Int,
+) {
+    fun encode(): ByteArray {
+        val buf = ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putFloat(mbps)
+        buf.putShort(droppedFrames.coerceIn(0, 0xFFFF).toShort())
+        return buf.array()
+    }
+}
+
+/** Client → Master: adaptive working budget under the selected quality ceiling. */
+data class AdaptStatusMessage(
+    val ceiling: StreamQuality,
+    val codec: ScreenCodec,
+    val maxWidth: Int,
+    val bitRate: Long,
+    val fps: Int,
+    val jpegQuality: Int,
+    val adaptedDown: Boolean,
+) {
+    fun formatBrief(): String {
+        val ceil = QualityProfile.forQuality(ceiling)
+        val rateMb = bitRate / 1_000_000.0
+        val ceilMb = ceil.bitRate / 1_000_000.0
+        return if (!adaptedDown) {
+            String.format("%s ceil %.1fMb/%d/%dfps", ceiling.displayName, ceilMb, ceil.maxWidth, ceil.fps)
+        } else {
+            String.format(
+                "%s adapt %.1fMb/%d/%dfps (ceil %.1fMb)",
+                ceiling.displayName,
+                rateMb,
+                maxWidth,
+                fps,
+                ceilMb,
+            )
+        }
+    }
+
+    companion object {
+        fun decode(data: ByteArray): AdaptStatusMessage {
+            if (data.size < 13) {
+                return AdaptStatusMessage(
+                    StreamQuality.Better,
+                    ScreenCodec.Vp8,
+                    1600,
+                    3_000_000L,
+                    12,
+                    70,
+                    false,
+                )
+            }
+            val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            val ceiling = StreamQuality.fromId(buf.get())
+            val codec = ScreenCodec.fromId(buf.get()) ?: ScreenCodec.Jpeg
+            val maxWidth = buf.int
+            val bitRate = buf.int.toLong()
+            val fps = buf.get().toInt() and 0xFF
+            val jpegQuality = buf.get().toInt() and 0xFF
+            val adaptedDown = buf.get().toInt() != 0
+            return AdaptStatusMessage(ceiling, codec, maxWidth, bitRate, fps, jpegQuality, adaptedDown)
+        }
+    }
+}
+
 /** Bidirectional UTF-8 text clipboard (frame payload = raw UTF-8). */
 data class ClipboardMessage(val text: String) {
     fun encode(): ByteArray {

@@ -9,13 +9,16 @@ internal static class FrameStreamer
         ScreenCapture capture,
         QualityProfile requested,
         CodecSwitch codecSwitch,
+        NetworkStatsInbox networkStats,
         int desktopWidth,
         int desktopHeight,
         Func<FrameMessage, CancellationToken, Task> send,
+        Func<AdaptStatusMessage, CancellationToken, Task> sendAdaptStatus,
         CancellationToken ct,
         Action<double>? fpsReported = null)
     {
-        var profile = requested;
+        var adapter = new StreamAdapter(requested);
+        var profile = adapter.Working;
         var activeCodec = profile.Codec;
         var activeMaxWidth = VideoEncoder.MaxWidthFor(activeCodec, profile.MaxWidth);
         var activeFps = VideoEncoder.FpsFor(activeCodec, profile.Fps);
@@ -39,11 +42,16 @@ internal static class FrameStreamer
         var fpsWindowStart = Stopwatch.GetTimestamp();
         var jpegQuality = profile.JpegQuality;
         var jpegQualityMax = profile.JpegQuality;
-        var jpegQualityMin = Math.Max(28, profile.JpegQuality - 30);
+        var jpegQualityMin = Math.Max(28, QualityProfile.Floor(profile.Quality, profile.Codec).JpegQuality);
         Task? sendInFlight = null;
+        var statusSent = false;
 
         try
         {
+            // Publish initial ceiling status so Master can show adapt UI immediately.
+            await sendAdaptStatus(adapter.CurrentStatus(), ct).ConfigureAwait(false);
+            statusSent = true;
+
             while (!ct.IsCancellationRequested)
             {
                 sw.Restart();
@@ -55,23 +63,43 @@ internal static class FrameStreamer
                     sendInFlight = null;
                 }
 
-                if (codecSwitch.TryConsume(out var next) &&
-                    (next.Codec != encoder.ScreenCodecKind ||
-                     next.Quality != profile.Quality ||
-                     next.MaxWidth != profile.MaxWidth ||
-                     next.BitRate != profile.BitRate ||
-                     next.CpuUsed != profile.CpuUsed ||
-                     next.Fps != profile.Fps ||
-                     next.JpegQuality != profile.JpegQuality))
+                if (codecSwitch.TryConsume(out var nextCeiling))
                 {
-                    RecreateEncoder(ref encoder, ref profile, ref activeCodec, ref activeMaxWidth, ref activeFps,
-                        ref targetFps, ref minFps, ref encW, ref encH, capture, next,
-                        ref first, ref haveHash, ref slowStreak);
-                    jpegQuality = profile.JpegQuality;
-                    jpegQualityMax = profile.JpegQuality;
-                    jpegQualityMin = Math.Max(28, profile.JpegQuality - 30);
+                    adapter.ResetCeiling(nextCeiling);
+                    ApplyWorkingProfile(adapter.Working, ref encoder, ref profile, ref activeCodec,
+                        ref activeMaxWidth, ref activeFps, ref targetFps, ref minFps, ref encW, ref encH,
+                        capture, ref first, ref haveHash, ref slowStreak, ref jpegQuality, ref jpegQualityMax,
+                        ref jpegQualityMin);
                     Console.WriteLine(
-                        $"Stream settings → {encoder.ScreenCodecKind} quality={profile.Quality} ({encW}x{encH}).");
+                        $"Stream ceiling → {encoder.ScreenCodecKind} {profile.Quality} " +
+                        $"({encW}x{encH} @{profile.Fps}fps {profile.BitRate / 1_000_000.0:0.#}Mb).");
+                    await sendAdaptStatus(adapter.CurrentStatus(), ct).ConfigureAwait(false);
+                    statusSent = true;
+                }
+
+                if (networkStats.TryConsume(out var mbps, out var dropped))
+                    adapter.NoteMasterStats(mbps, dropped);
+
+                if (adapter.TryEvaluate(out var adapted, out var reason))
+                {
+                    ApplyWorkingProfile(adapted, ref encoder, ref profile, ref activeCodec,
+                        ref activeMaxWidth, ref activeFps, ref targetFps, ref minFps, ref encW, ref encH,
+                        capture, ref first, ref haveHash, ref slowStreak, ref jpegQuality, ref jpegQualityMax,
+                        ref jpegQualityMin);
+                    Console.WriteLine($"Adapt step-down/up: {reason} → {encoder.ScreenCodecKind} " +
+                                      $"{profile.MaxWidth}px @{profile.Fps}fps {profile.BitRate / 1_000_000.0:0.#}Mb q={jpegQuality}");
+                    await sendAdaptStatus(adapter.CurrentStatus(), ct).ConfigureAwait(false);
+                    statusSent = true;
+                }
+                else if (adapter.TryConsumeStatus(out var pendingStatus))
+                {
+                    await sendAdaptStatus(pendingStatus, ct).ConfigureAwait(false);
+                    statusSent = true;
+                }
+                else if (!statusSent)
+                {
+                    await sendAdaptStatus(adapter.CurrentStatus(), ct).ConfigureAwait(false);
+                    statusSent = true;
                 }
 
                 FrameMessage? frame = null;
@@ -113,6 +141,7 @@ internal static class FrameStreamer
                         unchangedSkips = 0;
 
                         // Auto-fallback: AV1/VP9 still too slow for live share → VP8.
+                        // Never auto-pick VP9/AV1 for less traffic.
                         var budgetMs = 1000.0 / Math.Max(1, targetFps);
                         if (codec is ScreenCodec.Av1 or ScreenCodec.Vp9 && encodeMs > budgetMs * 1.6)
                         {
@@ -121,13 +150,10 @@ internal static class FrameStreamer
                             {
                                 Console.WriteLine($"{codec} encode ~{encodeMs:F0}ms — falling back to VP8 for usable FPS.");
                                 var vp8 = profile with { Codec = ScreenCodec.Vp8 };
-                                RecreateEncoder(ref encoder, ref profile, ref activeCodec, ref activeMaxWidth, ref activeFps,
-                                    ref targetFps, ref minFps, ref encW, ref encH, capture, vp8,
-                                    ref first, ref haveHash, ref slowStreak);
-                                jpegQuality = profile.JpegQuality;
-                                jpegQualityMax = profile.JpegQuality;
-                                jpegQualityMin = Math.Max(28, profile.JpegQuality - 30);
-                                // Drop this expensive frame; next loop uses VP8.
+                                ApplyWorkingProfile(vp8, ref encoder, ref profile, ref activeCodec,
+                                    ref activeMaxWidth, ref activeFps, ref targetFps, ref minFps, ref encW, ref encH,
+                                    capture, ref first, ref haveHash, ref slowStreak, ref jpegQuality, ref jpegQualityMax,
+                                    ref jpegQualityMin);
                                 await PaceAsync(sw, targetFps, ct).ConfigureAwait(false);
                                 continue;
                             }
@@ -157,10 +183,12 @@ internal static class FrameStreamer
                         var toSend = frame.Value;
                         sendInFlight = send(toSend, ct);
                         sentInWindow++;
+                        adapter.NoteSendOk();
                     }
                     else
                     {
                         droppedInWindow++;
+                        adapter.NoteSendDrop();
                         // Network still flushing — shed load so the next accepted frame is fresher.
                         targetFps = Math.Max(minFps, targetFps - 1);
                         if (encoder.IsJpegFallback)
@@ -212,7 +240,8 @@ internal static class FrameStreamer
         }
     }
 
-    private static void RecreateEncoder(
+    private static void ApplyWorkingProfile(
+        QualityProfile next,
         ref VideoEncoder encoder,
         ref QualityProfile profile,
         ref ScreenCodec activeCodec,
@@ -223,10 +252,12 @@ internal static class FrameStreamer
         ref int encW,
         ref int encH,
         ScreenCapture capture,
-        QualityProfile next,
         ref bool first,
         ref bool haveHash,
-        ref int slowStreak)
+        ref int slowStreak,
+        ref int jpegQuality,
+        ref int jpegQualityMax,
+        ref int jpegQualityMin)
     {
         encoder.Dispose();
         profile = next;
@@ -240,6 +271,9 @@ internal static class FrameStreamer
         encoder = VideoEncoder.Create(profile, encW, encH);
         activeCodec = encoder.ScreenCodecKind;
         profile = profile with { Codec = activeCodec };
+        jpegQuality = profile.JpegQuality;
+        jpegQualityMax = profile.JpegQuality;
+        jpegQualityMin = Math.Max(28, QualityProfile.Floor(profile.Quality, profile.Codec).JpegQuality);
         first = true;
         haveHash = false;
         slowStreak = 0;

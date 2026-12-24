@@ -73,5 +73,43 @@ data class QualityProfile(
             }
             return if (codecOverride == null) base else base.copy(codec = codecOverride)
         }
+
+        /** Lowest encode budget that still meets this quality floor. */
+        fun floor(
+            quality: StreamQuality,
+            codecOverride: ScreenCodec? = null,
+        ): QualityProfile {
+            val q = StreamQuality.normalize(quality)
+            val base = when (q) {
+                StreamQuality.Best -> QualityProfile(
+                    quality = StreamQuality.Best,
+                    codec = ScreenCodec.Vp8,
+                    maxWidth = 1280,
+                    bitRate = 1_500_000L,
+                    cpuUsed = 6,
+                    fps = 8,
+                    jpegQuality = 55,
+                )
+                StreamQuality.Better -> QualityProfile(
+                    quality = StreamQuality.Better,
+                    codec = ScreenCodec.Vp8,
+                    maxWidth = 1280,
+                    bitRate = 1_200_000L,
+                    cpuUsed = 7,
+                    fps = 6,
+                    jpegQuality = 50,
+                )
+                StreamQuality.Good -> QualityProfile(
+                    quality = StreamQuality.Good,
+                    codec = ScreenCodec.Vp8,
+                    maxWidth = 960,
+                    bitRate = 800_000L,
+                    cpuUsed = 8,
+                    fps = 4,
+                    jpegQuality = 40,
+                )
+            }
+            return if (codecOverride == null) base else base.copy(codec = codecOverride)
+        }
     }
 }

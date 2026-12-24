@@ -229,6 +229,83 @@ public readonly record struct SetCodecMessage(
     }
 }
 
+/// <summary>Master → Client: live receive observations for adaptive encode budgets.</summary>
+public readonly record struct NetworkStatsMessage(float Mbps, ushort DroppedFrames)
+{
+    public byte[] Encode()
+    {
+        var buffer = new byte[6];
+        BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(0, 4), Mbps);
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(4, 2), DroppedFrames);
+        return buffer;
+    }
+
+    public static NetworkStatsMessage Decode(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 6)
+            return new NetworkStatsMessage(0, 0);
+        return new NetworkStatsMessage(
+            BinaryPrimitives.ReadSingleLittleEndian(data),
+            BinaryPrimitives.ReadUInt16LittleEndian(data[4..]));
+    }
+}
+
+/// <summary>Client → Master: adaptive working budget under the selected quality ceiling.</summary>
+public readonly record struct AdaptStatusMessage(
+    StreamQuality Ceiling,
+    ScreenCodec Codec,
+    int MaxWidth,
+    long BitRate,
+    int Fps,
+    int JpegQuality,
+    bool AdaptedDown)
+{
+    public byte[] Encode()
+    {
+        var buffer = new byte[16];
+        buffer[0] = (byte)QualityProfile.Normalize(Ceiling);
+        buffer[1] = (byte)Codec;
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(2), MaxWidth);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(6), (int)Math.Clamp(BitRate, 0, int.MaxValue));
+        buffer[10] = (byte)Math.Clamp(Fps, 0, 255);
+        buffer[11] = (byte)Math.Clamp(JpegQuality, 0, 255);
+        buffer[12] = AdaptedDown ? (byte)1 : (byte)0;
+        return buffer;
+    }
+
+    public static AdaptStatusMessage Decode(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 13)
+        {
+            return new AdaptStatusMessage(
+                StreamQuality.Better, ScreenCodec.Vp8, 1600, 3_000_000, 12, 70, false);
+        }
+
+        var codec = (ScreenCodec)data[1];
+        if (codec is not (ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1))
+            codec = ScreenCodec.Vp8;
+
+        return new AdaptStatusMessage(
+            QualityProfile.Normalize((StreamQuality)data[0]),
+            codec,
+            BinaryPrimitives.ReadInt32LittleEndian(data[2..]),
+            BinaryPrimitives.ReadInt32LittleEndian(data[6..]),
+            data[10],
+            data[11],
+            data[12] != 0);
+    }
+
+    public string FormatBrief()
+    {
+        var ceil = QualityProfile.For(Ceiling);
+        var rateMb = BitRate / 1_000_000.0;
+        var ceilMb = ceil.BitRate / 1_000_000.0;
+        if (!AdaptedDown)
+            return $"{Ceiling} ceil {ceilMb:0.#}Mb/{ceil.MaxWidth}/{ceil.Fps}fps";
+        return $"{Ceiling} adapt {rateMb:0.#}Mb/{MaxWidth}/{Fps}fps (ceil {ceilMb:0.#}Mb)";
+    }
+}
+
 /// <summary>Bidirectional UTF-8 text clipboard (frame payload = raw UTF-8).</summary>
 public readonly record struct ClipboardMessage(string Text)
 {

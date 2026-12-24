@@ -100,6 +100,7 @@ internal sealed class SessionServer : IAsyncDisposable
 
             var injector = new InputInjector(ox, oy, width, height);
             var codecSwitch = new CodecSwitch();
+            var networkStats = new NetworkStatsInbox();
             var sendLock = new SemaphoreSlim(1, 1);
             async Task WriteAsync(MessageType type, ReadOnlyMemory<byte> payload, CancellationToken token)
             {
@@ -114,14 +115,16 @@ internal sealed class SessionServer : IAsyncDisposable
                 }
             }
 
-            var inputTask = ReadInputLoopAsync(stream, injector, codecSwitch, WriteAsync, sessionCts);
+            var inputTask = ReadInputLoopAsync(stream, injector, codecSwitch, networkStats, WriteAsync, sessionCts);
             var streamTask = FrameStreamer.StreamAsync(
                 _capture,
                 profile,
                 codecSwitch,
+                networkStats,
                 width,
                 height,
                 (frame, token) => WriteAsync(MessageType.Frame, frame.Encode(), token),
+                (adapt, token) => WriteAsync(MessageType.AdaptStatus, adapt.Encode(), token),
                 ct,
                 fps => FpsUpdated?.Invoke(fps));
             await Task.WhenAny(inputTask, streamTask).ConfigureAwait(false);
@@ -149,6 +152,7 @@ internal sealed class SessionServer : IAsyncDisposable
         NetworkStream stream,
         InputInjector injector,
         CodecSwitch codecSwitch,
+        NetworkStatsInbox networkStats,
         Func<MessageType, ReadOnlyMemory<byte>, CancellationToken, Task> writeAsync,
         CancellationTokenSource sessionCts)
     {
@@ -197,6 +201,12 @@ internal sealed class SessionServer : IAsyncDisposable
                         var m = SetCodecMessage.Decode(msg.Value.Payload);
                         codecSwitch.Request(m.Codec, m.Quality);
                         Console.WriteLine($"Master requested codec {m.Codec}, quality {m.Quality}.");
+                        break;
+                    }
+                    case MessageType.NetworkStats:
+                    {
+                        var stats = NetworkStatsMessage.Decode(msg.Value.Payload);
+                        networkStats.Publish(stats.Mbps, stats.DroppedFrames);
                         break;
                     }
                     case MessageType.Clipboard:

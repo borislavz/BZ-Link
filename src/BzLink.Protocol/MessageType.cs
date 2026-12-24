@@ -22,5 +22,9 @@ public enum MessageType : byte
     FileAck = 42,
     /// <summary>Master asks Client to pick a local file (OpenFileDialog) and upload it.</summary>
     FilePickRequest = 43,
+    /// <summary>Master → Client: observed receive Mbps / drop pressure for adaptive encode.</summary>
+    NetworkStats = 50,
+    /// <summary>Client → Master: current adaptive encode budget vs quality ceiling.</summary>
+    AdaptStatus = 51,
     Disconnect = 90,
 }

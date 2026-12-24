@@ -23,6 +23,8 @@ internal sealed class RemoteSession : IAsyncDisposable
     private long _fpsWindowStart;
     private double _currentFps;
     private double _currentMbps;
+    private int _droppedInWindow;
+    private AdaptStatusMessage? _adaptStatus;
     private bool _sessionActive;
     /// <summary>1 while a decoded frame is waiting for / being painted by the UI.</summary>
     private int _framePaintPending;
@@ -95,15 +97,19 @@ internal sealed class RemoteSession : IAsyncDisposable
         _fpsWindowStart = 0;
         _currentFps = 0;
         _currentMbps = 0;
+        _droppedInWindow = 0;
+        _adaptStatus = null;
         PublishConnectionStatus();
     }
 
-    /// <summary>Machine, resolution, active codec, FPS, and network speed.</summary>
+    /// <summary>Machine, resolution, active codec, quality ceiling/adapt, FPS, and network speed.</summary>
     public string BuildConnectionStatus()
     {
         var fpsPart = _currentFps > 0 ? $"{_currentFps:0.#} FPS" : "… FPS";
         var speedPart = _currentMbps > 0 ? $"{_currentMbps:0.#} Mbps" : "… Mbps";
-        return $"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight}), codec {_activeCodec}, {fpsPart}, {speedPart}";
+        var qualityPart = _adaptStatus?.FormatBrief()
+            ?? $"{_preferredQuality} ceil";
+        return $"Connected to {MachineName} ({ScreenWidth}x{ScreenHeight}), codec {_activeCodec}, {qualityPart}, {fpsPart}, {speedPart}";
     }
 
     private void PublishConnectionStatus()
@@ -148,7 +154,10 @@ internal sealed class RemoteSession : IAsyncDisposable
             // Drop frames while the UI is still painting — prevents decode backlog and
             // TCP receive stall under high-motion desktops (Task Scheduler).
             if (Interlocked.CompareExchange(ref _framePaintPending, 1, 0) != 0)
+            {
+                _droppedInWindow++;
                 return true;
+            }
 
             var frame = FrameMessage.Decode(msg.Payload);
             _activeCodec = frame.Codec;
@@ -162,6 +171,15 @@ internal sealed class RemoteSession : IAsyncDisposable
             {
                 Interlocked.Exchange(ref _framePaintPending, 0);
             }
+            return true;
+        }
+
+        if (msg.Type == MessageType.AdaptStatus)
+        {
+            _adaptStatus = AdaptStatusMessage.Decode(msg.Payload);
+            if (_adaptStatus.Value.Codec is ScreenCodec.Jpeg or ScreenCodec.Vp8 or ScreenCodec.Vp9 or ScreenCodec.Av1)
+                _activeCodec = _adaptStatus.Value.Codec;
+            PublishConnectionStatus();
             return true;
         }
 
@@ -264,10 +282,15 @@ internal sealed class RemoteSession : IAsyncDisposable
 
         _currentMbps = _bytesInWindow * 8.0 / elapsed.TotalSeconds / 1_000_000.0;
         _currentFps = _framesInWindow / elapsed.TotalSeconds;
+        var dropped = (ushort)Math.Clamp(_droppedInWindow, 0, ushort.MaxValue);
         _framesInWindow = 0;
         _bytesInWindow = 0;
+        _droppedInWindow = 0;
         _fpsWindowStart = now;
+        // Proof/demo: BZLINK_PROOF_CONSTRAIN=1 makes Master report a thin path so Client adapts.
+        var (reportMbps, reportDropped) = ApplyProofConstrain((float)_currentMbps, dropped);
         PublishConnectionStatus();
+        _ = SendNetworkStatsAsync(reportMbps, reportDropped);
     }
 
     private void NoteFrameForFps()
@@ -282,11 +305,30 @@ internal sealed class RemoteSession : IAsyncDisposable
 
         _currentFps = _framesInWindow / elapsed.TotalSeconds;
         _currentMbps = _bytesInWindow * 8.0 / elapsed.TotalSeconds / 1_000_000.0;
+        var dropped = (ushort)Math.Clamp(_droppedInWindow, 0, ushort.MaxValue);
         _framesInWindow = 0;
         _bytesInWindow = 0;
+        _droppedInWindow = 0;
         _fpsWindowStart = now;
+        var (reportMbps, reportDropped) = ApplyProofConstrain((float)_currentMbps, dropped);
         PublishConnectionStatus();
+        _ = SendNetworkStatsAsync(reportMbps, reportDropped);
     }
+
+    private static (float Mbps, ushort Dropped) ApplyProofConstrain(float mbps, ushort dropped)
+    {
+        var flag = Environment.GetEnvironmentVariable("BZLINK_PROOF_CONSTRAIN");
+        if (string.IsNullOrWhiteSpace(flag))
+            return (mbps, dropped);
+        if (!flag.Equals("1", StringComparison.OrdinalIgnoreCase) &&
+            !flag.Equals("true", StringComparison.OrdinalIgnoreCase))
+            return (mbps, dropped);
+        // Report a thin, lossy path so adaptive step-down is visible in status.
+        return (0.35f, (ushort)Math.Max(dropped, (ushort)18));
+    }
+
+    private Task SendNetworkStatsAsync(float mbps, ushort droppedFrames) =>
+        SendAsync(MessageType.NetworkStats, new NetworkStatsMessage(mbps, droppedFrames).Encode());
 
     public Task SendMouseMoveAsync(int x, int y) =>
         SendAsync(MessageType.MouseMove, new MouseMoveMessage(x, y).Encode());

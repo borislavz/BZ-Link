@@ -70,13 +70,15 @@ cd android\Master
 
 ## Screen quality
 
-Master picker: **Good**, **Better** (default), **Best**. Codec and encode budgets are chosen automatically from the preset (Windows prefers **VP8**; Android Master forces **JPEG** until VP8 decode ships). Quality can change **during an active session** (Master sends `SetCodec` with quality; Client recreates the encoder). Status shows the **active codec** plus **network speed (Mbps)**.
+Master picker: **Good**, **Better** (default), **Best**. These are **ceilings** (max bitrate / width / fps), not fixed always-on budgets. Windows prefers **VP8**; Android Master forces **JPEG** until VP8 decode ships. Quality can change mid-session (`SetCodec` + quality). Status shows **active codec**, **ceiling vs adapted budget**, **FPS**, and **Mbps**.
 
 | Preset | Codec (Win) | Max width | Bitrate | cpu-used | FPS | JPEG q |
 |--------|-------------|-----------|---------|----------|-----|--------|
 | Good   | VP8         | 1280      | 1.5 Mbps | 8       | 8   | 55     |
 | Better | VP8         | 1600      | 3 Mbps   | 6       | 12  | 70     |
 | Best   | VP8         | 1920      | 6 Mbps   | 5       | 15  | 85     |
+
+**Adaptive bandwidth (observe, not probe):** Master sends live receive **Mbps** and paint-drop pressure; Client also watches send backpressure. If the path cannot hold the target, Client steps down within VP8: **bitrate → width → fps**, settling at the lowest budget that still meets the selected quality floor. JPEG only when the path is too thin for VP8; VP9/AV1 are never auto-picked for less traffic. Android stays on JPEG and adapts JPEG quality / width / fps the same way.
 
 Client encodes with FFmpeg (`libvpx` via Sdcb.FFmpeg) using **realtime** presets (`deadline=realtime`, low-delay). Encoder init failure falls back to JPEG.
 

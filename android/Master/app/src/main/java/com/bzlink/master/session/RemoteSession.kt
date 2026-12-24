@@ -6,6 +6,7 @@ import com.bzlink.master.codec.FrameDecoder
 import com.bzlink.master.codec.FrameDecoderRouter
 import android.content.Context
 import android.net.Uri
+import com.bzlink.master.protocol.AdaptStatusMessage
 import com.bzlink.master.protocol.ClipboardMessage
 import com.bzlink.master.protocol.FileAckMessage
 import com.bzlink.master.protocol.FileAckStatus
@@ -23,6 +24,7 @@ import com.bzlink.master.protocol.MouseButtonKind
 import com.bzlink.master.protocol.MouseButtonMessage
 import com.bzlink.master.protocol.MouseMoveMessage
 import com.bzlink.master.protocol.MouseWheelMessage
+import com.bzlink.master.protocol.NetworkStatsMessage
 import com.bzlink.master.protocol.ProtocolConstants
 import com.bzlink.master.protocol.QualityProfile
 import com.bzlink.master.protocol.ScreenCodec
@@ -106,9 +108,12 @@ class RemoteSession(
 
     private var framesInWindow = 0
     private var bytesInWindow = 0L
+    private var droppedInWindow = 0
     private var statsWindowStartMs = 0L
     private var currentFps = 0.0
     private var currentMbps = 0.0
+    @Volatile
+    private var adaptStatus: AdaptStatusMessage? = null
 
     var machineName: String = ""
         private set
@@ -123,7 +128,8 @@ class RemoteSession(
     private fun buildConnectionStatus(): String {
         val fpsPart = if (currentFps > 0) String.format("%.1f FPS", currentFps) else "… FPS"
         val speedPart = if (currentMbps > 0) String.format("%.1f Mbps", currentMbps) else "… Mbps"
-        return "Connected to $machineName (${screenWidth}x$screenHeight), codec $activeCodec, $fpsPart, $speedPart"
+        val qualityPart = adaptStatus?.formatBrief() ?: "${preferredQuality.displayName} ceil"
+        return "Connected to $machineName (${screenWidth}x$screenHeight), codec $activeCodec, $qualityPart, $fpsPart, $speedPart"
     }
 
     private fun publishConnectionStatus() {
@@ -141,10 +147,13 @@ class RemoteSession(
         if (elapsedSec < 1.0) return
         currentMbps = bytesInWindow * 8.0 / elapsedSec / 1_000_000.0
         currentFps = framesInWindow / elapsedSec
+        val dropped = droppedInWindow.coerceIn(0, 0xFFFF)
         framesInWindow = 0
         bytesInWindow = 0
+        droppedInWindow = 0
         statsWindowStartMs = now
         publishConnectionStatus()
+        scope.launch { sendNetworkStats(currentMbps.toFloat(), dropped) }
     }
 
     private fun notePaintedFrame() {
@@ -155,10 +164,21 @@ class RemoteSession(
         if (elapsedSec < 1.0) return
         currentFps = framesInWindow / elapsedSec
         currentMbps = bytesInWindow * 8.0 / elapsedSec / 1_000_000.0
+        val dropped = droppedInWindow.coerceIn(0, 0xFFFF)
         framesInWindow = 0
         bytesInWindow = 0
+        droppedInWindow = 0
         statsWindowStartMs = now
         publishConnectionStatus()
+        scope.launch { sendNetworkStats(currentMbps.toFloat(), dropped) }
+    }
+
+    private suspend fun sendNetworkStats(mbps: Float, droppedFrames: Int) {
+        try {
+            sendRaw(MessageType.NetworkStats, NetworkStatsMessage(mbps, droppedFrames).encode())
+        } catch (_: Throwable) {
+            // Session may be tearing down.
+        }
     }
 
     /**
@@ -220,9 +240,11 @@ class RemoteSession(
         sessionActive.set(true)
         framesInWindow = 0
         bytesInWindow = 0
+        droppedInWindow = 0
         statsWindowStartMs = 0L
         currentFps = 0.0
         currentMbps = 0.0
+        adaptStatus = null
         publishConnectionStatus()
     }
 
@@ -251,6 +273,12 @@ class RemoteSession(
                             _frame.emit(bitmap)
                             notePaintedFrame()
                         }
+                    }
+                    MessageType.AdaptStatus -> {
+                        val status = AdaptStatusMessage.decode(payload)
+                        adaptStatus = status
+                        activeCodec = status.codec
+                        publishConnectionStatus()
                     }
                     MessageType.Clipboard -> {
                         _clipboard.emit(ClipboardMessage.decode(payload).text)
